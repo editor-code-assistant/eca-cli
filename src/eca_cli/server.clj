@@ -4,7 +4,8 @@
             [babashka.process :as proc]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [eca-cli.paths :as paths])
+            [eca-cli.paths :as paths]
+            [eca-cli.upgrade :as upgrade])
   (:import [java.io BufferedInputStream BufferedWriter OutputStreamWriter]
            [java.util.concurrent LinkedBlockingQueue TimeUnit]))
 
@@ -14,8 +15,7 @@
   instead, which also installs and updates the managed binary."
   []
   (or (some-> (fs/which "eca") str)
-      (let [f (paths/eca-binary)]
-        (when (.exists f) (str f)))))
+      (upgrade/installed-binary)))
 
 (defn- ensure-writable
   "Ensures parent dir exists and returns the file if its parent is a directory, else nil."

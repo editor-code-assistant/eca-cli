@@ -187,7 +187,7 @@ On exit, `render/finish!` bypasses the resize debounce, leaves the alternate scr
 - `src/eca_cli/wrap.clj` — ANSI/width-aware word wrap for plain text
 - `src/eca_cli/chats.clj` — EDN persistence of workspace → chat-id map
 - `src/eca_cli/paths.clj` — XDG locations and the home directory. Use `paths/home`, never `(System/getProperty "user.home")`: that comes from the user's account and misses a `HOME` set for one run (the demo's)
-- `src/eca_cli/upgrade.clj` — ECA binary resolution and the managed install: latest GitHub release (1h check cache), sha256-verified download, staged + atomic install, `eca-version` marker, offline fallback
+- `src/eca_cli/upgrade.clj` — ECA binary resolution and the managed install: latest GitHub release (1h check cache), sha256-verified download, staged + no-replace install into `versions/<version>/`, `eca-version` marker, pruning of unused old versions, offline fallback
 - `src/eca_cli/terminal.clj` — sends terminfo `enacs`: JLine draws `─│┌…` via the alternate charset, which under screen/tmux terminfo (SO/SI) shows as `qqqq`/`xxxx` unless G1 was designated as DEC graphics first
 - `src/eca_cli/version.clj` — eca-cli's version from the `ECA_CLI_VERSION` jar resource (`dev` in a checkout); sent as `clientInfo.version`
 - `build/eca_cli/dist.clj` — `bb dist` / `bb release-version` (not shipped)
@@ -215,7 +215,7 @@ Same as eca-emacs:
 
 1. `--eca` flag (a path, or a command on PATH)
 2. `eca` on PATH — used as-is, never updated by eca-cli
-3. Managed binary `~/.cache/eca/eca-cli/eca` (`$XDG_CACHE_HOME`) — auto-installed and auto-updated to the latest release; on Linux x86_64 the static build (runs on NixOS/musl). A missing `eca-version` marker forces a reinstall.
+3. Managed binary `~/.cache/eca/eca-cli/versions/<version>/eca` (`$XDG_CACHE_HOME`), `<version>` from the `eca-version` marker — auto-installed and auto-updated to the latest release; on Linux x86_64 the static build (runs on NixOS/musl). A missing `eca-version` marker forces a reinstall. An installed version is never overwritten; older ones (and the pre-versions `~/.cache/eca/eca-cli/eca`, still started while it's the only install) are deleted once no process runs them (macOS denies file access to a server whose binary got deleted, eca-emacs#355).
 
 ### Session persistence
 

@@ -6,11 +6,20 @@
   - per-platform native artifact; Linux x86_64 uses the *static* build so it
     also runs where generic glibc binaries can't (NixOS, musl distros);
   - sha256-verified against the digest GitHub publishes for the asset;
-  - staged next to the destination, checked to actually run, then swapped in
-    with an atomic rename, so a running server keeps its inode and an
-    interrupted update never leaves a half-written binary behind;
-  - installed version recorded in an `eca-version` marker; a missing marker
-    (legacy or interrupted install) forces a reinstall;
+  - each version installed in its own `versions/<version>/eca`, and an
+    installed binary never replaced, moved or deleted while a process runs
+    it: running servers (e.g. of other eca-cli instances) keep a path to
+    their binary, without which macOS denies them file access (eca-emacs
+    #355);
+  - staged next to the destination, checked to actually run, then put in
+    place with a no-replace hard link (or move), so an interrupted update
+    never leaves a half-written binary behind and a version installed
+    meanwhile by another instance is kept;
+  - installed version recorded in an `eca-version` marker, written only
+    after a successful install; a missing marker (legacy or interrupted
+    install) forces a reinstall;
+  - versions older than the installed one, and the binary installed before
+    each version had its own directory, deleted once no process runs them;
   - when GitHub is unreachable, keep using the installed binary.
 
   The latest-release lookup is cached for an hour (eca-emacs' default
@@ -24,7 +33,9 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [eca-cli.paths :as paths])
-  (:import [java.security MessageDigest]))
+  (:import [java.io IOException]
+           [java.nio.file CopyOption FileAlreadyExistsException Files]
+           [java.security MessageDigest]))
 
 (def releases-api-url
   "Newest release first, like the editor plugins' `releases[0]`."
@@ -76,6 +87,33 @@
   (let [f (paths/eca-version-file)]
     (when (fs/exists? f)
       (not-empty (str/trim (slurp f))))))
+
+(defn- valid-version?
+  "A release tag usable as a directory name: no separators, no `..`."
+  [v]
+  (boolean (and (string? v)
+                (re-matches #"[0-9A-Za-z][0-9A-Za-z._+-]*" v)
+                (re-find #"\d" v))))
+
+(defn version-binary
+  "Where the managed binary of `version` gets installed: in a directory of
+  its own, so that installing another version never touches the binary
+  servers of this one run."
+  [version]
+  (when-not (valid-version? version)
+    (throw (ex-info (str "invalid ECA server version " (pr-str version)) {:version version})))
+  (fs/file (paths/eca-versions-dir) version "eca"))
+
+(defn installed-binary
+  "Path of the installed managed binary, or nil: that of the version in the
+  marker, else the one installed before each version had its own directory."
+  []
+  (let [binary (try (some-> (installed-version) version-binary)
+                    (catch Exception _ nil))
+        legacy (paths/eca-legacy-binary)]
+    (cond
+      (and binary (fs/exists? binary)) (str binary)
+      (fs/exists? legacy)              (str legacy))))
 
 (defn binary-version
   "Run `binary --version` and return the version it reports. Throws ex-info
@@ -237,17 +275,126 @@
                  (< (.toMillis (fs/last-modified-time p)) cutoff))
         (try (fs/delete-tree p) (catch Exception _ nil))))))
 
+;; --- Running servers / pruning ---
+
+(defn- process-handle-commands
+  "Executable paths and command lines of the processes the JVM can see."
+  []
+  (into []
+        (comp (map #(.info ^java.lang.ProcessHandle %))
+              (mapcat (fn [^java.lang.ProcessHandle$Info info]
+                        [(.orElse (.command info) nil)
+                         (.orElse (.commandLine info) nil)]))
+              (remove nil?))
+        (iterator-seq (.iterator (java.lang.ProcessHandle/allProcesses)))))
+
+(defn- ps-commands
+  "Command lines from `ps`, when `ProcessHandle` isn't usable."
+  []
+  (let [p (proc/process ["ps" "-A" "-o" "args="] {:out :string :err :string})
+        r (deref p 5000 ::timeout)]
+    (if (= ::timeout r)
+      (do (proc/destroy-tree p) nil)
+      (when (zero? (:exit r))
+        (str/split-lines (:out r))))))
+
+(defn running-commands
+  "Executable paths and command lines of the running processes, or nil when
+  they can't be listed. Never empty: this process is one of them."
+  []
+  (or (try (not-empty (process-handle-commands)) (catch Throwable _ nil))
+      (try (not-empty (ps-commands)) (catch Exception _ nil))))
+
+(defn- in-use?
+  "True when one of `commands` (see `running-commands`) runs `path`, a file
+  or a directory (pass it with a trailing separator). Matched as written
+  and as its real path; matching more than needed only keeps a binary
+  longer. nil `commands` (listing failed) count as using everything."
+  [commands path]
+  (or (nil? commands)
+      (let [dir?  (str/ends-with? path "/")
+            real  (try (cond-> (str (fs/real-path path)) dir? (str "/"))
+                       (catch Exception _ nil))
+            names (distinct (remove nil? [path real]))]
+        (boolean (some (fn [command] (some #(str/includes? command %) names))
+                       commands)))))
+
+(defn- dir-prefix [dir] (str (fs/file dir) "/"))
+
+(defn- old-version-dirs
+  "Directories of the installed versions older than `current`. Not the
+  newer ones: another eca-cli instance may be installing them."
+  [current]
+  (->> (try (fs/list-dir (paths/eca-versions-dir)) (catch Exception _ []))
+       (filter #(let [v (str (fs/file-name %))]
+                  (and (fs/directory? %) (valid-version? v) (version-older? v current))))))
+
+(defn prune-old-versions!
+  "Delete the managed binaries no process runs anymore: those of the
+  versions older than the installed one and the legacy `<bin dir>/eca`,
+  once the installed version's binary exists. A process running a deleted
+  binary can lose access to files on macOS, hence the check. Never throws;
+  lists the processes only when there is something to delete."
+  []
+  (try
+    (let [current (installed-version)
+          binary  (try (some-> current version-binary) (catch Exception _ nil))]
+      (when (and binary (fs/exists? binary))
+        (let [old     (old-version-dirs current)
+              legacy  (paths/eca-legacy-binary)
+              legacy? (fs/exists? legacy)]
+          (when (or (seq old) legacy?)
+            (let [commands (running-commands)]
+              (doseq [dir old]
+                (when-not (in-use? commands (dir-prefix dir))
+                  (try (fs/delete-tree dir) (catch Exception _ nil))))
+              (when (and legacy? (not (in-use? commands (str legacy))))
+                (try (fs/delete legacy) (catch Exception _ nil))))))))
+    (catch Exception _ nil)))
+
+(defn prune-in-background!
+  "`prune-old-versions!` on a daemon thread, so it never delays startup nor
+  keeps the process alive."
+  []
+  (doto (Thread. ^Runnable prune-old-versions! "eca-cli-prune-servers")
+    (.setDaemon true)
+    (.start)))
+
+(defn hard-link!
+  "Indirection over `Files/createLink` so tests can stub via `with-redefs`."
+  [link target]
+  (Files/createLink (fs/path link) (fs/path target)))
+
+(defn- place-binary!
+  "Put `staged` at `dest` without ever replacing what is there: a server may
+  run it. A hard link, atomic and no-replace; else a plain move, when the
+  file system has no hard links. True when placed, false when `dest`
+  existed already (e.g. installed meanwhile by another eca-cli instance)."
+  [staged dest]
+  (let [move! #(Files/move (fs/path staged) (fs/path dest) (into-array CopyOption []))]
+    (try
+      (try
+        (hard-link! dest staged)
+        (catch FileAlreadyExistsException e (throw e))
+        (catch UnsupportedOperationException _ (move!))
+        (catch IOException _ (move!)))
+      true
+      (catch FileAlreadyExistsException _ false))))
+
 (defn install!
-  "Download, verify and atomically install `release` as the managed binary.
-  Returns the installed version. `reporter` supplies optional `:log` (fn [msg])
-  and `:on-progress` (see `download!`) callbacks."
+  "Download, verify and atomically install `release` as the managed binary,
+  at `version-binary`. Keeps that binary when installed already: a server
+  may run it. Returns the installed version. `reporter` supplies optional
+  `:log` (fn [msg]) and `:on-progress` (see `download!`) callbacks."
   [{:keys [version assets]} {:keys [log on-progress]
                              :or   {log (fn [_]) on-progress (fn [_])}}]
   (let [asset-name (platform-asset)
         asset      (get assets asset-name)
         url        (or (:url asset) (str release-download-url "/" version "/" asset-name))
-        dest       (fs/file (paths/eca-binary))
-        dir        (fs/parent dest)]
+        dest       (version-binary version)
+        ;; Staged on the file system of the versions, so that the binary
+        ;; gets in place in one step.
+        dir        (paths/eca-binary-dir)]
     (fs/create-dirs dir)
     (cleanup-stale-stages! dir)
     (let [stage (fs/create-temp-dir {:dir dir :prefix stage-prefix})]
@@ -271,9 +418,12 @@
             (fs/set-posix-file-permissions staged "rwxr-xr-x")
             ;; Refuse to swap in a binary that can't even start on this machine.
             (binary-version staged)
-            (fs/move staged dest {:replace-existing true :atomic-move true})
+            (fs/create-dirs (fs/parent dest))
+            (if (place-binary! staged dest)
+              (log (str "Installed ECA server " version " at " dest))
+              (log (str "ECA server " version " was installed already at " dest ", keeping it")))
             (write-atomically! (paths/eca-version-file) version)
-            (log (str "Installed ECA server " version " at " dest))
+            (prune-old-versions!)
             version))
         (finally
           (try (fs/delete-tree stage) (catch Exception _ nil)))))))
@@ -302,8 +452,8 @@
   ex-info with a user-facing message only when no usable binary exists."
   ([] (ensure-managed! {}))
   ([{:keys [log] :or {log (fn [_])} :as reporter}]
-   (let [binary                  (str (paths/eca-binary))
-         installed?              (fs/exists? binary)
+   (let [binary                  (installed-binary)
+         installed?              (some? binary)
          current                 (installed-version)
          {:keys [release error]} (try {:release (latest-release)}
                                       (catch Exception e {:error (or (ex-message e) (str e))}))
@@ -311,18 +461,23 @@
          {:keys [action]}        (decide {:installed? installed? :current current :latest latest})]
      (case action
        :use
-       {:path    binary
-        :version current
-        :notices (if error
-                   [(str "Couldn't check for ECA server updates (" error "), using installed version "
-                         (or current "(unknown)") ".")]
-                   [])}
+       (do
+         ;; Up to date (or offline): older versions some server ran until
+         ;; now may have become unused.
+         (prune-in-background!)
+         {:path    binary
+          :version current
+          :notices (if error
+                     [(str "Couldn't check for ECA server updates (" error "), using installed version "
+                           (or current "(unknown)") ".")]
+                     [])})
 
        :install
        (try
          (when installed?
            (log (str "Updating ECA server " (or current "(unknown version)") " -> " latest)))
-         {:path binary :version (install! release reporter) :notices []}
+         (let [version (install! release reporter)]
+           {:path (str (version-binary version)) :version version :notices []})
          (catch Exception e
            (if installed?
              {:path    binary
@@ -401,12 +556,27 @@
         force?                     (some #{"--force" "-f"} args)]
     (try
       (let [{:keys [version] :as release} (latest-release {:refresh? true})
-            current                       (installed-version)]
-        (if (and (not force?)
-                 (fs/exists? (paths/eca-binary))
-                 current
-                 (not (version-older? current version)))
-          (log (str "ECA server is up to date (" current ") at " (paths/eca-binary)))
+            current                       (installed-version)
+            binary                        (try (some-> current version-binary)
+                                               (catch Exception _ nil))
+            version-dir                   (fs/parent (version-binary version))]
+        (cond
+          (and (not force?)
+               binary
+               (fs/exists? binary)
+               (not (version-older? current version)))
+          (do (log (str "ECA server is up to date (" current ") at " binary))
+              (prune-old-versions!))
+
+          ;; Never reinstall over a binary a server runs.
+          (and force? (fs/exists? version-dir))
+          (if (in-use? (running-commands) (dir-prefix version-dir))
+            (log (str "ECA server " version " is installed at " version-dir
+                      " and running, stop it to reinstall"))
+            (do (fs/delete-tree version-dir)
+                (install! release reporter)))
+
+          :else
           (install! release reporter))
         (when-let [on-path (fs/which "eca")]
           (log (str "Note: `eca` on your PATH (" on-path ") takes precedence over the managed binary."))))

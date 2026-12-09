@@ -43,8 +43,15 @@
 (defn nrepl-log-file [] (io/file (eca-state-dir) "eca-cli-nrepl.log"))
 
 ;; Managed ECA server install (auto-downloaded / auto-updated by eca-cli).
+;; Each version lives in `versions/<version>/eca`, see `eca-cli.upgrade`; use
+;; `upgrade/installed-binary` to locate the binary to run.
 (defn eca-binary-dir     [] (io/file (eca-cache-dir) "eca-cli"))
-(defn eca-binary         [] (io/file (eca-binary-dir) "eca"))
+(defn eca-versions-dir   [] (io/file (eca-binary-dir) "versions"))
+(defn eca-legacy-binary
+  "Where the managed binary got installed before each version had its own
+  directory. Servers started by an older eca-cli may still run it."
+  []
+  (io/file (eca-binary-dir) "eca"))
 (defn eca-version-file   [] (io/file (eca-binary-dir) "eca-version"))
 (defn release-check-file [] (io/file (eca-binary-dir) "latest-release.edn"))
 

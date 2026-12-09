@@ -74,4 +74,5 @@
 
 (deftest eca-binary-under-cache-test
   (with-redefs [paths/getenv (stub-env {"XDG_CACHE_HOME" "/tmp/c"})]
-    (is (= "/tmp/c/eca/eca-cli/eca" (str (paths/eca-binary))))))
+    (is (= "/tmp/c/eca/eca-cli/versions" (str (paths/eca-versions-dir))))
+    (is (= "/tmp/c/eca/eca-cli/eca" (str (paths/eca-legacy-binary))))))
