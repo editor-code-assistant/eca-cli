@@ -191,7 +191,7 @@ bb dist    # build the release binaries into dist/
 bb demo    # re-record demo.gif against a scripted server (needs tmux, Chrome and ffmpeg)
 ```
 
-Every push to `main` is released automatically. See [CLAUDE.md](./CLAUDE.md) for the architecture.
+Every push to `main` is released automatically. See [AGENTS.md](./AGENTS.md) for the architecture.
 
 ## Contributing 💙
 

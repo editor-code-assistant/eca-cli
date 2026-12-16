@@ -169,7 +169,7 @@ KEY RULES:
 - Invoke `brepl` skill BEFORE first brepl call.
 - Fall back to `bb test` only if brepl misbehaves.
 
-Project CLAUDE.md: /path/to/repo/CLAUDE.md
+Project AGENTS.md: /path/to/repo/AGENTS.md
 Global Clojure conventions: ~/.claude/CLAUDE.md
 
 Skills (all mandatory per brief): clojure-craft, brepl, clj-debug,

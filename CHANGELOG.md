@@ -107,6 +107,7 @@ First-impression pass: eca-cli opens on a welcome screen with ECA's logo, Ctrl+C
 
 ### Changed
 
+- `CLAUDE.md` is now `AGENTS.md`, the file ECA and most coding agents read for a project's instructions.
 - `/new` and `Ctrl+N` no longer delete the chat you leave, as eca-emacs and the other ECA clients stopped doing when a chat is closed: it stays on the server, first among the welcome's recent chats, to resume with `/chats`. The server's `/delete-chat` deletes one, asking you to confirm.
 - Inline is now the default: a compact live area starts below the launch command and grows with content, while completed chat stays in native terminal scrollback after exit. `bb demo`, which records the README's GIF, uses this layout with its isolated scripted server.
 - ECA server management matches the editor plugins: no pinned version. On startup eca-cli resolves `--eca` → `eca` on PATH → a managed binary in `~/.cache/eca/eca-cli/`, which it installs on first run and updates to the latest GitHub release (checked at most hourly). Downloads are sha256-verified, checked to run, and swapped in atomically, with an `eca-version` marker. Offline, the installed binary is used with a notice. No `curl`/`unzip` needed anymore. Dropped the scavenging of nvim/emacs plugin binaries.
