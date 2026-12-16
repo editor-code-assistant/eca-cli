@@ -99,9 +99,11 @@
 (defn render-diff
   "Colourise a server-computed unified-diff string into display lines.
   Input is the normalized `:edit` map (see `eca-cli.chat/Edit`); only `:diff`
-  is read here. Each line is coloured by its leading character: `-` red
-  (removed), `+` green (added), `@@` dim (hunk header), everything else grey
-  (context). No hunk computation — the server already chose the context.
+  is read here. Each line is coloured by its leading character: `-` removed
+  and `+` added (red and green, or on red and green tints once the
+  terminal's background is known, the sign keeping its colour), `@@` cyan
+  (hunk header), everything else grey (context). No hunk computation — the
+  server already chose the context.
   Lines flow through the ANSI/CJK-aware `wrap-text` at `width`. Diffs over 500
   rendered lines are clipped with a `[truncated]` footer. Cost is bounded in
   BOTH dimensions — total diff size and per-line length — so this stays O(1) in
@@ -128,12 +130,16 @@
                     (let [line (if (> (count line) line-cap)
                                  (str (subs line 0 line-cap) "…")
                                  line)
-                          role (cond
-                                 (str/starts-with? line "@@") :diff-hunk
-                                 (str/starts-with? line "+")  :diff-add
-                                 (str/starts-with? line "-")  :diff-del
-                                 :else                        :diff-ctx)]
-                      (map #(paint role %) (wrap/wrap-text line inner-w))))
+                          [role mark] (cond
+                                        (str/starts-with? line "@@") [:diff-hunk]
+                                        (str/starts-with? line "+")  [:diff-add :diff-add-mark]
+                                        (str/starts-with? line "-")  [:diff-del :diff-del-mark]
+                                        :else                        [:diff-ctx])]
+                      (map-indexed (fn [i row]
+                                     (if (and mark (zero? i) (seq row))
+                                       (str (paint [role mark] (subs row 0 1)) (paint role (subs row 1)))
+                                       (paint role row)))
+                                   (wrap/wrap-text line inner-w))))
                   (str/split-lines clamped))
         ;; Realize at most one line past the cap — `styled` is lazy, so this
         ;; short-circuits wrapping on huge diffs instead of forcing the whole body.
@@ -317,8 +323,8 @@
   [edit]
   (when edit
     (str (some->> (file-name (:path edit)) (paint :accent) (str " "))
-         " " (paint :diff-add (str "+" (or (:lines-added edit) 0)))
-         " " (paint :diff-del (str "−" (or (:lines-removed edit) 0))))))
+         " " (paint :diff-add-mark (str "+" (or (:lines-added edit) 0)))
+         " " (paint :diff-del-mark (str "−" (or (:lines-removed edit) 0))))))
 
 (defn- tool-call-lines [item width]
   (let [icon     (render-tool-icon item)

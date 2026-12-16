@@ -264,7 +264,8 @@
                                ;; turn bracketed paste and mouse tracking off.
                                (print "\033[?25h\017\033[?2004l\033[?1006l\033[?1000l")
                                (flush))))
-  (program/run {:init   (state/make-init opts)
+  (program/run {:setup  terminal/setup-colors!
+                :init   (state/make-init opts)
                 :update state/update-state
                 :frame  view/frame}))
 

@@ -27,12 +27,13 @@
 
 (defn- render-item
   "Rendered lines of an item. Items are immutable values, so finished ones are
-  memoized by value and width: markdown is only re-rendered for the message
-  still streaming in, not for the whole chat on every chunk."
+  memoized by value, width and colour profile (it changes once the terminal
+  tells its background): markdown is only re-rendered for the message still
+  streaming in, not for the whole chat on every chunk."
   [item width]
   (if (= :streaming-text (:type item))
     (blocks/render-item-lines item width)
-    (let [k [item width]]
+    (let [k [item width theme/*profile*]]
       (or (get @render-cache k)
           (let [lines (blocks/render-item-lines item width)]
             (swap! render-cache #(assoc (if (>= (count %) render-cache-max) {} %) k lines))

@@ -11,7 +11,8 @@
             [eca-cli.protocol :as protocol]
             [eca-cli.chats :as chats]
             [eca-cli.server :as server]
-            [eca-cli.state :as state]))
+            [eca-cli.state :as state]
+            [eca-cli.theme :as theme]))
 
 (use-fixtures :each support/isolated-chats-file)
 
@@ -1394,3 +1395,28 @@
       (is (= s1 s) "state should be unchanged by the second press")
       (is (some? cmd) "shutdown cmd should be returned")
       (is (= :sequence (:type cmd)) "shutdown cmd should be a charm batch sequence"))))
+
+(deftest terminal-background-test
+  (let [before theme/*profile*
+        s0     (assoc (base-state) :mode :ready :items [{:type :assistant-text :text "- item"}])]
+    (try
+      (theme/set-profile! {:colors 256})
+      (testing "the terminal's background colour switches the profile and redraws"
+        (let [[s cmd] (state/update-state s0 {:type :osc :text "11;rgb:fdfd/f6f6/e3e3"})]
+          (is (nil? cmd))
+          (is (= {:colors 256 :background [253 246 227] :polarity :light :source :terminal}
+                 theme/*profile*))
+          (is (seq (:chat-lines s)) "lines rebuilt for it")
+          (is (= (:items s0) (:items s)))))
+      (testing "other OSC replies change nothing"
+        (let [profile theme/*profile*
+              [s _]   (state/update-state s0 {:type :osc :text "10;rgb:0/0/0"})]
+          (is (= profile theme/*profile*))
+          (is (= [] (:chat-lines s)) "nothing redrawn")))
+      (testing "the user's ECA_CLI_THEME wins over the terminal"
+        (theme/set-profile! {:colors 256 :polarity :dark :source :override})
+        (let [[s _] (state/update-state s0 {:type :osc :text "11;rgb:ffff/ffff/ffff"})]
+          (is (= :dark (:polarity theme/*profile*)))
+          (is (= [] (:chat-lines s)) "nothing redrawn")))
+      (finally
+        (theme/set-profile! before)))))

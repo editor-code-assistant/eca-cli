@@ -51,7 +51,7 @@ Press `Ctrl+O` to open the full-screen transcript: inspect, expand and scroll th
 - Log in and out of providers, and start, stop, connect or disable MCP servers, from panels
 - Resume, fork and roll back chats; flag checkpoints and jump between them
 - Collapsible tool calls, thinking and sub-agent blocks
-- Takes on your terminal's colour theme, dark or light (`NO_COLOR` turns colours off)
+- Takes on your terminal's colour theme and fits its background, dark or light, and the colours it can show (`ECA_CLI_THEME=dark` or `light` when it can't tell, `NO_COLOR` turns colours off)
 
 ## Usage
 

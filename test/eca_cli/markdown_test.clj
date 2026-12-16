@@ -24,7 +24,7 @@
 (deftest inline-styles-test
   (let [[line] (md/render "**b** *i* ~~s~~ `c`" 80)]
     (is (= "b i s c" (theme/strip-ansi line)) "markers are gone")
-    (is (str/includes? line (str (theme/sgr {:bold true}) "b")))
+    (is (str/includes? line (str (theme/sgr :md-strong) "b")) "bold has its colour")
     (is (str/includes? line (str (theme/sgr {:italic true}) "i")))
     (is (str/includes? line (str (theme/sgr {:strike true}) "s")))
     (is (str/includes? line (str (theme/sgr :md-code) "c")))))
@@ -33,7 +33,7 @@
   (testing "a bold phrase wrapped over two lines is bold on both, each line resets"
     (let [lines (md/render "**alpha beta gamma**" 11)]
       (is (= ["alpha beta" "gamma"] (plain lines)))
-      (is (every? #(str/starts-with? % (theme/sgr {:bold true})) lines))
+      (is (every? #(str/starts-with? % (theme/sgr :md-strong)) lines))
       (is (every? #(str/ends-with? % theme/reset) lines))))
   (testing "a word mixing styles is not split at the style boundary"
     (is (= ["xx" "boldness"] (render-plain "xx **bold**ness" 9)))))
@@ -50,10 +50,16 @@
         "an email autolink shows the address once, not its mailto: link")))
 
 (deftest headings-test
-  (let [lines (md/render "# Top\n\n## Second\n\n#### Deep" 80)]
-    (is (= ["Top" "" "Second" "" "Deep"] (plain lines)) "no # markers")
+  (let [lines (md/render "# Top\n\n## Second\n\n### Third\n\n#### Deep" 80)]
+    (is (= ["Top" "" "Second" "" "Third" "" "Deep"] (plain lines)) "no # markers")
     (is (str/starts-with? (first lines) (theme/sgr :md-h1)))
-    (is (str/starts-with? (nth lines 2) (theme/sgr :md-h2)))))
+    (is (str/starts-with? (nth lines 2) (theme/sgr :md-h2)))
+    (is (str/starts-with? (nth lines 4) (theme/sgr :md-h3)))
+    (is (str/starts-with? (nth lines 6) (theme/sgr :md-h4))))
+  (testing "each level has its own colour"
+    (is (= 3 (count (distinct (map #(:fg (theme/style-of %)) [:md-h1 :md-h2 :md-h3]))))))
+  (testing "bold inside a heading keeps the heading's colour"
+    (is (= [(theme/paint :md-h2 "A b")] (md/render "## A **b**" 80)) "one run, the heading's style")))
 
 (deftest lists-test
   (testing "bullets by depth, nested indentation"

@@ -91,7 +91,9 @@
 (defn- node-runs [node st opts]
   (case (:type node)
     :text          (text-runs (:text node) st opts)
-    :strong        (inline-runs (:content node) (merge st {:bold true}) opts)
+    ;; Bold takes the strong colour, unless it's inside something with
+    ;; its own (a heading, a link, a server note).
+    :strong        (inline-runs (:content node) (merge (style :md-strong) st {:bold true}) opts)
     :em            (inline-runs (:content node) (merge st {:italic true}) opts)
     :strikethrough (inline-runs (:content node) (merge st {:strike true}) opts)
     :monospace     (text-runs (plain-text node) (merge st (style :md-code)) {})

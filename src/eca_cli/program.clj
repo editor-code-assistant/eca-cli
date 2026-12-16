@@ -8,8 +8,10 @@
   - The renderer (`eca-cli.render`): inline, with the chat in the
     terminal's history, or full screen, frame by frame.
 
-  - The input loop knows Shift+Tab, Ctrl+J and Shift+Enter, and can pause,
-    for Ctrl+G's editor (see `external`).
+  - The input loop knows Shift+Tab, Ctrl+J and Shift+Enter, takes the
+    terminal's OSC replies (its background colour) as `:osc` messages
+    rather than keys, and can pause, for Ctrl+G's editor (see `external`).
+  - `:setup`, run with the terminal once it's in raw mode, before `:init`.
 
   Adapted from `charm.program/run` (de.timokramer/charm.clj 0.2.71, MIT
   License); its command execution and resize check are reused as they are.
@@ -23,7 +25,7 @@
             [eca-cli.render :as render])
   (:import [org.jline.keymap KeyMap]
            [org.jline.terminal Attributes Terminal]
-           [org.jline.utils Signals]))
+           [org.jline.utils NonBlockingReader Signals]))
 
 (def ^:private execute-cmd!      @#'program/execute-cmd!)
 (def ^:private check-window-size! @#'program/check-window-size!)
@@ -41,25 +43,79 @@
     (.bind {:type :enter :shift true} "[13;2u")
     (.bind {:type :enter :shift true} "[27;2;13~")))
 
-(def ^:private read-escape-sequence @#'input/read-escape-sequence)
+(def ^:private read-csi-sequence @#'input/read-csi-sequence)
+(def ^:private read-ss3-sequence @#'input/read-ss3-sequence)
 
-(defn- read-event
-  "The next input event, or nil after `read-timeout-ms`: charm's
-  `read-event`, except that LF is Ctrl+J. charm reads it as Enter, but in
-  raw mode Enter sends CR, so Ctrl+J can insert a newline instead."
+(defn- read-char
+  "The next character's code, or -1 after `read-timeout-ms` (or at the end)."
+  [^NonBlockingReader reader]
+  (try (.read reader (long read-timeout-ms)) (catch java.io.IOException _ -1)))
+
+(def ^:private osc-max-length
+  "Longer than any reply eca-cli asks for: past it, it isn't one."
+  1024)
+
+(defn- read-osc
+  "An OSC sequence's text after `ESC ]`, its first character `c` read
+  already, up to its terminator (BEL, or ESC \\); nil if it stops short."
+  [reader c]
+  (loop [sb (doto (StringBuilder.) (.append (char c)))]
+    (let [c (read-char reader)]
+      (cond
+        (neg? c)                         nil
+        (= 7 c)                          (str sb)
+        (= 27 c)                         (when (= (int \\) (read-char reader)) (str sb))
+        (> (.length sb) osc-max-length)  nil
+        :else                            (recur (.append sb (char c)))))))
+
+(declare char-events)
+
+(defn- escape-events
+  "The events an ESC starts, the ESC read: charm's escape sequences (keys,
+  Alt+key, mouse) or an OSC sequence, which only a terminal sends, such as
+  its answer to `eca-cli.terminal/background-query`. That one is an
+  `{:type :osc :text …}` event (`:text` nil when cut short): read as
+  keys, it would type `11;rgb:…` into the prompt. ESC ] then a non-digit
+  is Alt+] and the key after it."
+  [reader km]
+  (let [c (read-char reader)]
+    (cond
+      (neg? c)       [(input/parse-input 27 nil km)]
+      (= c (int \[)) [(input/parse-input 27 (read-csi-sequence reader read-timeout-ms) km)]
+      (= c (int \O)) [(input/parse-input 27 (read-ss3-sequence reader read-timeout-ms) km)]
+      (= c (int \])) (let [d (read-char reader)]
+                       (cond
+                         (neg? d)                     [(input/parse-input 27 "]" km)]
+                         (Character/isDigit (char d)) [{:type :osc :text (read-osc reader d)}]
+                         :else                        (into [(input/parse-input 27 "]" km)]
+                                                            (char-events reader km d))))
+      :else          [(input/parse-input 27 (str (char c)) km)])))
+
+(defn- char-events
+  "The events character `c` starts: LF is Ctrl+J (charm reads it as Enter,
+  but in raw mode Enter sends CR, so Ctrl+J can insert a newline instead)."
+  [reader km c]
+  (cond
+    (= 27 c) (escape-events reader km)
+    (= 10 c) [{:type :runes :runes "j" :ctrl true}]
+    :else    [(input/parse-input c)]))
+
+(defn- read-events
+  "The next input events, one but for an Alt+] followed by another key,
+  or nil after `read-timeout-ms`: charm's `read-event` with Ctrl+J and the
+  terminal's OSC replies (see `char-events` and `escape-events`)."
   [^Terminal terminal km]
   (let [reader (.reader terminal)
-        c      (try (.read reader (long read-timeout-ms)) (catch java.io.IOException _ -1))]
-    (cond
-      (neg? c)  nil
-      (= 27 c)  (input/parse-input c (read-escape-sequence reader read-timeout-ms) km)
-      (= 10 c)  {:type :runes :runes "j" :ctrl true}
-      :else     (input/parse-input c))))
+        c      (read-char reader)]
+    (when-not (neg? c)
+      (char-events reader km c))))
 
 (defn- event->msg
-  "A charm input event as a message, as `charm.program`'s input loop does."
+  "A charm input event as a message, as `charm.program`'s input loop does;
+  nil for an OSC sequence cut short."
   [event]
   (case (:type event)
+    :osc   (when (:text event) {:type :osc :text (:text event)})
     :mouse (let [raw-button (:button event)
                  wheel      (case (int raw-button)
                               4 :wheel-up 5 :wheel-down 6 :wheel-left 7 :wheel-right nil)]
@@ -84,8 +140,8 @@
                      (try
                        (if @paused?
                          (Thread/sleep 20)
-                         (when-let [event (read-event terminal km)]
-                           (a/put! msg-chan (event->msg event))))
+                         (doseq [m (keep event->msg (read-events terminal km))]
+                           (a/put! msg-chan m)))
                        (catch InterruptedException _
                          (reset! running? false))
                        (catch Exception _
@@ -161,10 +217,13 @@
 (defn run
   "Like `charm.program/run`, with `:frame` (state -> what `eca-cli.render`
   draws, see `eca-cli.view/frame`) for `:view`. Options `:init :update
-  :frame`; returns the final state."
-  [{:keys [init update frame]}]
+  :frame`, and `:setup`, run with the terminal in raw mode before `:init`
+  (best effort: what it throws is ignored); returns the final state."
+  [{:keys [init update frame setup]}]
   (let [terminal                   (term/create-terminal)
         ^Attributes original-attrs (term/enter-raw-mode terminal)
+        _                          (when setup
+                                     (try (setup terminal) (catch Throwable _ nil)))
         renderer                   (render/create terminal)
         msg-chan                   (a/chan 256)
         running?                   (atom true)

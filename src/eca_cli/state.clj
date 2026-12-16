@@ -20,7 +20,8 @@
             [eca-cli.commands :as commands]
             [eca-cli.editor :as editor]
             [eca-cli.selection :as selection]
-            [eca-cli.startup :as startup]))
+            [eca-cli.startup :as startup]
+            [eca-cli.terminal :as terminal]))
 
 ;; Expose last-known state for nREPL inspection
 (def debug-state (atom nil))
@@ -442,6 +443,11 @@
       ;; --- Runtime mode-agnostic events ---
       (= :window-size (:type msg))
       [(-> state (assoc :width (:width msg) :height (:height msg)) view/rebuild-lines) nil]
+
+      ;; The terminal's answer to `terminal/background-query` (any other
+      ;; OSC reply is dropped): drawn again for its background.
+      (= :osc (:type msg))
+      [(cond-> state (terminal/background-answered! (:text msg)) view/rebuild-lines) nil]
 
       (= :eca-error (:type msg))
       [(-> state

@@ -40,6 +40,7 @@
                                 (require '[eca-cli.mcp-test])
                                 (require '[eca-cli.new-chat-test])
                                 (require '[eca-cli.panels-test])
+                                (require '[eca-cli.program-test])
                                 (require '[eca-cli.protocol-test])
                                 (require '[eca-cli.question-test])
                                 (require '[eca-cli.quit-test])
@@ -81,6 +82,7 @@
                                                               'eca-cli.mcp-test
                                                               'eca-cli.new-chat-test
                                                               'eca-cli.panels-test
+                                                              'eca-cli.program-test
                                                               'eca-cli.protocol-test
                                                               'eca-cli.question-test
                                                               'eca-cli.quit-test
@@ -116,6 +118,10 @@
                           :extra-paths ["build"]
                           :requires ([eca-cli.dist :as dist])
                           :task (println (dist/release-version))}
+         theme       {:doc "Preview eca-cli's colours on a sample chat in this terminal (--dark, --light, --background '#rrggbb', --colors 8|16|256|truecolor), or as a PNG (--png out.png --scheme dracula,one-half-light)"
+                      :extra-paths ["build"]
+                      :requires ([eca-cli.theme-preview :as theme-preview])
+                      :task (theme-preview/run *command-line-args*)}
          demo        {:doc "Record demo.gif, the README's demo, against a scripted server (needs tmux, Chrome, ffmpeg)"
                       :extra-paths ["build"]
                       :requires ([eca-cli.demo :as demo])

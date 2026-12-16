@@ -209,19 +209,25 @@
 (def ^:private ansi-red   "\033[31m")
 (def ^:private ansi-green "\033[32m")
 (def ^:private ansi-grey  "\033[38;5;245m")
-(def ^:private ansi-dim   "\033[2;38;5;245m")
+(def ^:private ansi-cyan  "\033[36m")
 
 (deftest render-diff-test
   (testing "each line coloured by leading character"
     (let [lines (blocks/render-diff
                   {:diff "@@ -1,2 +1,2 @@\n-removed\n+added\n unchanged"} 80)]
       (is (= 4 (count lines)))
-      (is (clojure.string/starts-with? (nth lines 0) ansi-dim))   ; hunk header
+      (is (clojure.string/starts-with? (nth lines 0) ansi-cyan))  ; hunk header, as git
       (is (clojure.string/starts-with? (nth lines 1) ansi-red))   ; removed
       (is (clojure.string/starts-with? (nth lines 2) ansi-green)) ; added
       (is (clojure.string/starts-with? (nth lines 3) ansi-grey))  ; context
       (is (clojure.string/includes? (nth lines 1) "removed"))
       (is (clojure.string/includes? (nth lines 2) "added"))))
+
+  (testing "on a known background, changed lines are tinted and their sign keeps its colour"
+    (binding [theme/*profile* {:colors 256 :polarity :dark}]
+      (let [[_ del add] (blocks/render-diff {:diff "@@ -1 +1 @@\n-old\n+new"} 80)]
+        (is (= (str (theme/sgr {:fg 1 :bg 52}) "-" theme/reset (theme/sgr {:bg 52}) "old" theme/reset) del))
+        (is (= (str (theme/sgr {:fg 2 :bg 22}) "+" theme/reset (theme/sgr {:bg 22}) "new" theme/reset) add)))))
 
   (testing ">500 rendered lines truncate with a [truncated] footer"
     (let [big   (clojure.string/join "\n" (repeat 600 "+x"))
