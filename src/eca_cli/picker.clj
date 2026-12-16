@@ -7,7 +7,12 @@
             [charm.message :as msg]
             [eca-cli.chats :as chats]
             [eca-cli.selection :as selection]
-            [eca-cli.transcript :as transcript]))
+            [eca-cli.theme :as theme]
+            [eca-cli.transcript :as transcript]
+            [eca-cli.view :as view]
+            [eca-cli.welcome :as welcome])
+  (:import [java.time Instant LocalDateTime ZoneId]
+           [java.time.format DateTimeFormatter]))
 
 (defn printable-char?
   "True when msg is a keypress carrying a single printable character (no
@@ -57,6 +62,14 @@
     :history (str/trim (str/replace (str item) #"\s+" " "))
     item))
 
+(defn- match-text
+  "What typing filters `item` by: its label, but a chat's title alone, not
+  what the chat picker tells after it (see `chat-items`)."
+  [kind item]
+  (if (= :chat kind)
+    (nth item 2 (first item))
+    (item-display kind item)))
+
 (defn filter-items
   "Items whose label contains `query` (case-insensitive), the earliest match
   first: typing `context` puts `/context` before a command that only
@@ -67,7 +80,7 @@
       (vec items)
       (->> items
            (keep (fn [item]
-                   (when-let [i (str/index-of (str/lower-case (item-display kind item)) q)]
+                   (when-let [i (str/index-of (str/lower-case (match-text kind item)) q)]
                      [i item])))
            (sort-by first)
            (mapv second)))))
@@ -94,16 +107,147 @@
                       :filtered items
                       :query    ""}))))
 
-(defn open-chat-picker [state chat-pairs]
-  (let [labels (mapv first chat-pairs)]
-    (-> state
-        (assoc :mode :picking
-               :picker {:kind     :chat
-                        :list     (cl/item-list labels :height 8)
-                        :all      chat-pairs
-                        :filtered chat-pairs
-                        :query    ""})
-        (update :input ti/reset))))
+;; --- The chat picker: /chats and /resume ---
+
+(defn- chat-title
+  "A chat/list entry's title, `Untitled` without one."
+  [{:keys [title]}]
+  (if (str/blank? title) "Untitled" title))
+
+(defn- local-date-time
+  "Epoch ms `t` as a local date and time: `2026-12-16 11:03`."
+  [t]
+  (.format (LocalDateTime/ofInstant (Instant/ofEpochMilli (long t)) (ZoneId/systemDefault))
+           (DateTimeFormatter/ofPattern "yyyy-MM-dd HH:mm")))
+
+(defn- chat-titles
+  "The chats' titles, unique, as the picker tells its items apart by them:
+  one several chats share gets the date its chat started (or was last
+  active), then a number if that's not enough. Never the chat's id."
+  [chats]
+  (let [shared (frequencies (map chat-title chats))]
+    (first
+      (reduce (fn [[titles used] chat]
+                (let [title (chat-title chat)
+                      t     (or (:createdAt chat) (:updatedAt chat))
+                      base  (if (and t (< 1 (shared title)))
+                              (str title " (" (local-date-time t) ")")
+                              title)
+                      label (->> (iterate inc 2)
+                                 (map #(str base " (" % ")"))
+                                 (cons base)
+                                 (remove used)
+                                 first)]
+                  [(conj titles label) (conj used label)]))
+              [[] #{}]
+              chats))))
+
+(defn- quantity
+  "`n noun`, the noun plural unless `n` is 1."
+  [n noun]
+  (str n " " noun (when (not= 1 n) "s")))
+
+(defn- chat-cells
+  "What the chat picker tells about a chat/list entry, in columns: when it
+  was last active, its prompts (its messages, tool calls included, from
+  servers not telling them), its agent and model, then its notes: whether it
+  runs, whether it's an inline chat, and its flags. Nil for what it lacks."
+  [{:keys [updatedAt createdAt userMessageCount messageCount agent model status kind flags]} now]
+  (let [flags (seq (filter string? flags))
+        notes (cond-> []
+                (#{"running" "stopping"} status) (conj "running")
+                (= "inline" kind)                (conj "inline")
+                flags                            (conj (str "⚑ " (str/join ", " flags))))]
+    [(when-let [t (or updatedAt createdAt)] (welcome/ago (long t) now))
+     (cond
+       userMessageCount (quantity userMessageCount "prompt")
+       messageCount     (quantity messageCount "message"))
+     (not-empty agent)
+     (not-empty model)
+     (not-empty (str/join " " notes))]))
+
+(def ^:private chat-columns
+  "How the columns of `chat-cells` line up: right, as numbers do, or left."
+  [:right :right :left :left :left])
+
+(defn- line-up
+  "`rows` of cells (nil for none) as strings, their columns lined up across
+  the rows by `aligns`; a column no row fills is left out."
+  [rows aligns]
+  (let [widths (apply map (fn [& cells] (reduce max 0 (map #(theme/width (str %)) cells))) rows)]
+    (for [row rows]
+      (->> (map (fn [cell w align]
+                  (when (pos? w)
+                    (let [cell (str cell)
+                          pad  (apply str (repeat (- w (theme/width cell)) " "))]
+                      (if (= :right align) (str pad cell) (str cell pad)))))
+                row widths aligns)
+           (remove nil?)
+           (str/join "  ")
+           str/trimr))))
+
+(defn chat-items
+  "The chat picker's items for a chat/list answer, in its order (latest
+  first): `[label chat-id title]`, the label being the title then, after
+  `  •  `, what the picker tells about the chat, in columns lined up across
+  the chats (see `eca-cli.view/render-list`). The chat on screen
+  (`current-id`) is left out, as are entries without an id, which
+  chat/open can't find."
+  [chats current-id now]
+  (let [chats (filterv #(and (:id %) (not= current-id (:id %))) chats)]
+    (if (empty? chats)
+      []
+      (mapv (fn [chat title details]
+              [(if (str/blank? details) title (str title "  •  " details)) (:id chat) title])
+            chats
+            (chat-titles chats)
+            (line-up (map #(chat-cells % now) chats) chat-columns)))))
+
+(defn open-chat-picker
+  "The chat picker on `items` (see `chat-items`), filtered by `query`."
+  ([state items] (open-chat-picker state items nil))
+  ([state items query]
+   (let [query    (str/trim (str query))
+         filtered (filter-items :chat items query)]
+     (-> state
+         (assoc :mode :picking
+                :picker {:kind     :chat
+                         :list     (cl/item-list (mapv first filtered) :height 8)
+                         :all      items
+                         :filtered filtered
+                         :query    query})
+         (update :input ti/reset)))))
+
+(defn- resume-chat
+  "Open `chat-id` in place of the chat on screen: the server replays it."
+  [state chat-id]
+  (chats/save-chat-id! (get-in state [:opts :workspace]) chat-id)
+  [(-> state
+       (transcript/reset-items [])
+       (assoc :mode :ready :chat-lines [] :scroll-offset 0 :chat-id chat-id)
+       (dissoc :picker)
+       (update :input ti/focus))
+   (chats/open-chat-cmd (:server state) chat-id)])
+
+(defn chat-list-loaded
+  "The chats listed for /chats or /resume arrived: the picker opens on them,
+  filtered by the text typed after /resume, `latest` resuming the most
+  recent one right away; with none to resume, a note says so. Returns
+  [state cmd]."
+  [state {:keys [chats error? query]}]
+  (let [items (chat-items chats (:chat-id state) (System/currentTimeMillis))
+        note  (fn [note]
+                [(-> state (update :items conj (merge {:type :system} note)) view/rebuild-lines)
+                 nil])]
+    (cond
+      error?        (note {:text "⚠ Could not load chats"})
+      (empty? items) (note {:level :info
+                            :text  (if (seq chats)
+                                     "No previous chats to resume: this is the only one."
+                                     "No previous chats to resume.")})
+      (= "latest" (some-> query str/trim str/lower-case))
+      (resume-chat state (second (first items)))
+      :else         [(open-chat-picker state items query) nil])))
 
 (defn open-at-file-picker
   "Opens the context picker with an empty list: `@` adds a context (files,
@@ -213,20 +357,17 @@
          (update :input ti/focus))
      nil]))
 
-(defn- select-chat [state]
+(defn- select-chat
+  "Enter in the chat picker resumes the chat picked. With none, nothing
+  matching what was typed, the picker closes, the chat on screen untouched."
+  [state]
   (let [{:keys [list filtered]} (:picker state)
         idx                     (cl/selected-index list)
         [_display chat-id]      (when (and (some? idx) (< idx (count filtered)))
                                   (nth filtered idx))]
-    (when chat-id
-      (chats/save-chat-id! (get-in state [:opts :workspace]) chat-id))
-    [(-> state
-         (transcript/reset-items [])
-         (assoc :mode :ready :chat-lines [] :scroll-offset 0)
-         (assoc :chat-id (or chat-id (:chat-id state)))
-         (dissoc :picker)
-         (update :input ti/focus))
-     (when chat-id (chats/open-chat-cmd (:server state) chat-id))]))
+    (if chat-id
+      (resume-chat state chat-id)
+      [(-> state (assoc :mode :ready) (dissoc :picker) (update :input ti/focus)) nil])))
 
 (defn- whitespace? [ch]
   (or (= \space ch) (= \newline ch) (= \tab ch)))

@@ -79,8 +79,14 @@
       (chats/save-chat-id! (get-in state [:opts :workspace]) nil))
     [state' nil]))
 
-(defn cmd-list-chats [state]
-  [(update state :input ti/reset) (chats/list-chats-cmd (:server state))])
+(defn cmd-resume-chat
+  "/resume and /chats: pick a previous chat to resume, as /resume and the
+  resume link of new chats do in eca-emacs (the server's own /resume lists
+  them as text). `query`, the text after /resume, filters the chats and
+  `latest` resumes the most recent one (see `picker/chat-list-loaded`)."
+  ([state] (cmd-resume-chat state nil))
+  ([state query]
+   [(update state :input ti/reset) (chats/list-chats-cmd (:server state) query)]))
 
 (defn cmd-clear-chat [state]
   [(-> state (transcript/reset-items []) (assoc :chat-lines [] :scroll-offset 0)) nil])
@@ -262,7 +268,9 @@
    "/mcp"      {:doc "MCP servers: status; start, stop, enable, disable, log out" :handler mcp/cmd-open-mcp-panel}
    "/providers" {:doc "Providers: login state, models, quota; log in or out" :handler providers/cmd-open-providers}
    "/new"      {:doc "Start a fresh chat"                 :handler cmd-new-chat}
-   "/chats"    {:doc "Browse and resume previous chats"   :handler cmd-list-chats}
+   "/chats"    {:doc "Browse and resume previous chats"   :handler cmd-resume-chat}
+   "/resume"   {:doc "Resume a previous chat: /resume [text to filter by | latest]"
+                :handler cmd-resume-chat :optional-args? true}
    "/clear"    {:doc "Clear chat display (local only)"    :handler cmd-clear-chat}
    "/jobs"     {:doc "Show background shell jobs"         :handler cmd-open-jobs-panel}
    "/trust"    {:doc "Toggle trust mode (run tool calls without asking)" :handler cmd-toggle-trust}
@@ -322,13 +330,19 @@
         (assoc-in [:picker :filtered] filtered)
         (update-in [:picker :list] cl/set-items (mapv #(picker/item-display :command %) filtered)))))
 
+(def ^:private run-by-eca-cli
+  "The server's commands eca-cli runs itself, as eca-emacs does: /resume opens
+  the chat picker (`cmd-resume-chat`). Their server version is left out, so
+  the `/` picker, the signature above the prompt and dispatch use eca-cli's."
+  #{"resume"})
+
 (defn apply-server-commands
-  "The server's commands arrived: keep them, and show them if the command
-  picker is open."
+  "The server's commands arrived: keep them, but those eca-cli runs itself,
+  and show them if the command picker is open."
   [state commands]
   (if (nil? commands)
     state
-    (let [s (assoc state :server-commands (vec commands))]
+    (let [s (assoc state :server-commands (vec (remove #(run-by-eca-cli (:name %)) commands)))]
       (if (and (= :picking (:mode s)) (= :command (get-in s [:picker :kind])))
         (set-command-items s (command-items s))
         s))))
@@ -371,20 +385,22 @@
 
 (defn dispatch-command
   "Enter on input starting with `/`. eca-cli's own commands run here (given
-  arguments, a name the server also has goes to the server: `/model x/y`);
-  the server's are sent as a prompt; text that isn't a command at all is an
+  arguments, a name the server also has goes to the server: `/model x/y`,
+  unless the command takes them, maybe optionally: `/resume latest`); the
+  server's are sent as a prompt; text that isn't a command at all is an
   ordinary message."
   [state text]
   (let [[name args] (parse-command text)
         local       (get command-registry name)
+        args?       (or (:args? local) (:optional-args? local))
         remote      (when name (server-command state name))]
     (cond
       (nil? name)
       (chat/submit-prompt state (str/trim text))
 
-      (and local (or (nil? args) (nil? remote) (:args? local)))
+      (and local (or (nil? args) (nil? remote) args?))
       (let [state           (update state :input ti/reset) ; the command's text is used up
-            [new-state cmd] (if (:args? local)
+            [new-state cmd] (if args?
                               ((:handler local) state args)
                               ((:handler local) state))]
         (finalize-handler-result new-state cmd))

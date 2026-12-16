@@ -47,13 +47,19 @@
       (protocol/open-chat! srv chat-id (fn [_] nil))
       nil)))
 
-(defn list-chats-cmd [srv]
-  (program/cmd
-    (fn []
-      (let [p (promise)]
-        (protocol/list-chats! srv
-          (fn [r]
-            (deliver p {:chats  (or (get-in r [:result :chats]) [])
-                        :error? (boolean (:error r))})))
-        (let [{:keys [chats error?]} (deref p 10000 {:chats [] :error? true})]
-          {:type :chat-list-loaded :chats chats :error? error?})))))
+(defn list-chats-cmd
+  "All the workspace's chats, latest first, as :chat-list-loaded for the chat
+  picker (see `eca-cli.picker/chat-list-loaded`), with `query`: what was
+  typed after /resume."
+  ([srv] (list-chats-cmd srv nil))
+  ([srv query]
+   (program/cmd
+     (fn []
+       (let [p (promise)]
+         (protocol/list-chats! srv 0
+           (fn [r]
+             (deliver p {:chats  (or (get-in r [:result :chats]) [])
+                         :error? (boolean (:error r))})))
+         (let [{:keys [chats error?]} (deref p 10000 {:chats [] :error? true})]
+           (cond-> {:type :chat-list-loaded :chats chats :error? error?}
+             query (assoc :query query))))))))

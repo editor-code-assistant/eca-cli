@@ -487,18 +487,7 @@
       [(commands/apply-server-commands state (:commands msg)) nil]
 
       (= :chat-list-loaded (:type msg))
-      (let [chats  (:chats msg)
-            error? (:error? msg)
-            pairs  (mapv (fn [{:keys [id title messageCount]}]
-                           (let [t   (if (seq title) title (subs (or id "") 0 (min 8 (count (or id "")))))
-                                 cnt (when messageCount (str messageCount " msgs"))]
-                             [(str/join "  •  " (remove nil? [t cnt])) id]))
-                         chats)
-            s'     (picker/open-chat-picker state pairs)]
-        [(if error?
-           (-> s' (update :items conj {:type :system :text "⚠ Could not load chats"}) view/rebuild-lines)
-           s')
-         nil])
+      (picker/chat-list-loaded state msg)
 
       ;; --- Bracketed paste: pasted text stays text ---
       (and (msg/key-press? msg) (= :paste-start (:key msg)))

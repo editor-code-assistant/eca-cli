@@ -44,6 +44,7 @@
                                 (require '[eca-cli.question-test])
                                 (require '[eca-cli.quit-test])
                                 (require '[eca-cli.render-test])
+                                (require '[eca-cli.resume-test])
                                 (require '[eca-cli.shortcuts-test])
                                 (require '[eca-cli.slash-typing-test])
                                 (require '[eca-cli.startup-test])
@@ -84,6 +85,7 @@
                                                               'eca-cli.question-test
                                                               'eca-cli.quit-test
                                                               'eca-cli.render-test
+                                                              'eca-cli.resume-test
                                                               'eca-cli.shortcuts-test
                                                               'eca-cli.slash-typing-test
                                                               'eca-cli.startup-test

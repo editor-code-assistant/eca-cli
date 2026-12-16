@@ -95,7 +95,7 @@ What the agent does goes to stderr when it's a terminal; stdout only gets the an
 
 ### Commands
 
-Type `/` in an empty input to pick one, or type its name and a space to give it arguments (`/rename My chat`, `/compact keep the API notes`). The picker also lists the ECA server's own commands (`/compact`, `/init`, `/context`, `/costs`, `/fork`, `/resume`, …), your skills and prompts.
+Type `/` in an empty input to pick one, or type its name and a space to give it arguments (`/rename My chat`, `/compact keep the API notes`). The picker also lists the ECA server's own commands (`/compact`, `/init`, `/context`, `/costs`, `/fork`, …), your skills and prompts.
 
 | Command | Action |
 |---|---|
@@ -103,8 +103,9 @@ Type `/` in an empty input to pick one, or type its name and a space to give it 
 | `/agent` | Pick an agent |
 | `/variant` | Pick the model's variant (e.g. reasoning effort) |
 | `/rename <title>` | Rename the chat |
-| `/new` | Start a fresh chat (also `Ctrl+N`); the current one stays, to resume with `/chats` |
-| `/chats` | Browse and resume previous chats |
+| `/new` | Start a fresh chat (also `Ctrl+N`); the current one stays, to resume with `/resume` |
+| `/resume [text \| latest]` | Pick a previous chat to resume: when it was last active, its prompts, agent, model and flags show for each. Text after it filters the chats by title, `latest` resumes the most recent one right away |
+| `/chats` | Same as `/resume` |
 | `/mcp` | MCP servers: status; start, stop, connect, enable, disable, log out |
 | `/providers` | Providers: login state, models, quota; log in or out |
 | `/jobs` | Background shell jobs |

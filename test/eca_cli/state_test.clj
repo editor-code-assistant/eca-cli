@@ -825,12 +825,12 @@
       (is (= :chat (get-in s [:picker :kind])))
       (is (= 2 (count (get-in s [:picker :all]))))))
 
-  (testing ":chat-list-loaded with empty list still enters :picking"
+  (testing ":chat-list-loaded with no chat to resume says so, instead of an empty picker"
     (let [s0    (assoc (base-state) :mode :ready :turn-started-at nil)
           [s _] (state/update-state s0 {:type :chat-list-loaded :chats []})]
-      (is (= :picking (:mode s)))
-      (is (= :chat (get-in s [:picker :kind])))
-      (is (empty? (get-in s [:picker :all]))))))
+      (is (= :ready (:mode s)))
+      (is (nil? (:picker s)))
+      (is (= "No previous chats to resume." (:text (peek (:items s))))))))
 
 (deftest chat-picker-enter-fires-open-cmd-test
   (testing "Enter in chat picker returns :ready and fires open-chat cmd"
