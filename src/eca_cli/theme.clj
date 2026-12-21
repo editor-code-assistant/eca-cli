@@ -23,6 +23,10 @@
     secondary text stays readable and rules stay discreet on both; diff
     lines and inline code get backgrounds tinted from it. While unknown,
     greys are mid-tones that read on both, and nothing is tinted.
+  - `:palette`, the terminal's own colours it told, `{index [r g b]}`:
+    user messages are tinted with their bar's.
+  - `:italic?`, false where italics show as reverse video (`screen`
+    terminals, tmux's included): no italics then.
 
   `NO_COLOR` (no-color.org) turns colours off and keeps the attributes."
   (:require [clojure.string :as str]
@@ -126,7 +130,8 @@
 
 (def ^:dynamic *profile*
   "What the terminal can show: `{:colors n :polarity :dark|:light|nil
-  :background [r g b]|nil}` (see the namespace doc)."
+  :background [r g b]|nil :palette {index [r g b]} :italic? bool}` (see
+  the namespace doc)."
   default-profile)
 
 (defn set-profile!
@@ -135,21 +140,32 @@
   (alter-var-root #'*profile* (constantly profile)))
 
 (def ^:private tints
-  "Background tints: a hue, how much of it goes over a dark or a light
+  "Background tints: a hue (or the terminal's colour of that `:palette`
+  index, when it told it), how much of it goes over a dark or a light
   background, and the 256-colour stand-ins [dark light] for when only the
   polarity is known."
   {:green {:rgb [46 160 67]   :dark 0.25 :light 0.18 :x256 [22 194]}
    :red   {:rgb [248 81 73]   :dark 0.25 :light 0.15 :x256 [52 224]}
-   :chip  {:rgb [128 128 128] :dark 0.20 :light 0.12 :x256 [237 254]}})
+   :chip  {:rgb [128 128 128] :dark 0.20 :light 0.12 :x256 [237 254]}
+   ;; User messages, from the colour of their bar (`:user-bar`), as
+   ;; eca-emacs tints them; a blue-violet until the terminal tells it.
+   :user  {:rgb [140 130 240] :palette 4 :dark 0.20 :light 0.14 :x256 [236 189]}})
+
+(def palette-indices
+  "The colours of the terminal's palette tints come from (`:palette`),
+  which eca-cli asks it for (`eca-cli.terminal/ask-colors!`)."
+  (into (sorted-set) (keep :palette) (vals tints)))
 
 (defn tint
   "A background colour for `profile` tinted toward `hue` (`:green`, `:red`,
-  or `:chip`, a neutral one): blended into the terminal's own background at
-  truecolor, a fixed 256-colour one when only the polarity is known. Nil
-  below 256 colours or while the polarity is unknown: a tint chosen blind
-  could be darker than a light background or lighter than a dark one."
-  [{:keys [colors polarity background]} hue]
-  (let [{:keys [rgb x256] :as t} (tints hue)]
+  `:chip`, a neutral one, or `:user`, the colour of user messages' bar):
+  blended into the terminal's own background at truecolor, a fixed
+  256-colour one when only the polarity is known. Nil below 256 colours or
+  while the polarity is unknown: a tint chosen blind could be darker than
+  a light background or lighter than a dark one."
+  [{:keys [colors polarity background palette]} hue]
+  (let [{:keys [x256] :as t} (tints hue)
+        rgb (or (get palette (:palette t)) (:rgb t))]
     (cond
       (or (nil? polarity) (< colors 256))   nil
       (and background (>= colors truecolor)) (blend rgb background (t polarity))
@@ -177,7 +193,8 @@
         light? (= :light (:polarity profile))
         green  (tint profile :green)
         red    (tint profile :red)
-        chip   (tint profile :chip)]
+        chip   (tint profile :chip)
+        user   (tint profile :user)]
     {;; --- chrome ---
      :muted         muted                         ; secondary text
      :subtle        subtle                        ; tertiary text, hints
@@ -190,8 +207,8 @@
      :info          {:fg 4}
      :bold          {:bold true}
      :prompt        {:fg 2 :bold true}            ; `> `, as eca-emacs
-     :assistant     {:fg 6}                       ; ◆ marker
      :user-bar      {:fg 4}                       ; bar left of user messages
+     :user-band     (if user {:bg user} {})       ; their rows' background, tinted from the bar (`band`)
      :server-note   {:fg 5}                       ; server system messages, as eca-emacs' system face
      :at-ref        {:fg 6 :bold true}            ; @path tokens
      :thinking      (assoc muted :italic true)
@@ -199,6 +216,17 @@
      :task-done     (assoc muted :strike true)    ; task panel: finished tasks
      :key           {:bold true}                  ; key hints: the key
      :key-desc      muted                         ; key hints: what it does
+     ;; --- blocks: the bar along tool calls, reasoning and hooks, coloured
+     ;; as eca-emacs and the webview colour them ---
+     :tool-label    {:fg 2}                       ; tool calls' labels, as eca-emacs' (function names' face)
+     :chevron       muted                         ; › / ⌄ before the bar of blocks that expand
+     :bar-running   {:fg 6}                       ; tool calls being prepared or running
+     :bar-pending   {:fg 3}                       ; waiting for approval
+     :bar-success   {:fg 2}
+     :bar-error     {:fg 1}                       ; failed or rejected
+     :bar-subagent  {:fg 5}                       ; sub-agents, whatever their tool calls do
+     :bar-reason    muted                         ; reasoning: the colour of its label
+     :bar-hook      {:fg 4}
      ;; --- diffs: tinted lines when the background is known, else coloured text ---
      :diff-add      (if green {:bg green} {:fg 2})
      :diff-del      (if red {:bg red} {:fg 1})
@@ -285,7 +313,8 @@
 (defn sgr
   "SGR escape for a style (map, role or roles), \"\" when it sets nothing.
   Colours are brought down to what the profile's terminal shows; below 256
-  colours a grey text colour is dim text, a grey background none."
+  colours a grey text colour is dim text, a grey background none. Italic
+  is left out where the terminal shows it reversed (`:italic?` false)."
   [style]
   (let [{:keys [fg bg bold dim italic underline reverse strike]} (style-of style)
         few?   (< (:colors *profile*) 256)
@@ -293,7 +322,7 @@
         params (cond-> []
                  bold                (conj 1)
                  (or dim dim-fg)     (conj 2)
-                 italic              (conj 3)
+                 (and italic (not (false? (:italic? *profile*)))) (conj 3)
                  underline           (conj 4)
                  reverse             (conj 7)
                  strike              (conj 9)
@@ -311,6 +340,27 @@
     (if (or (= "" on) (= "" text))
       text
       (str on text reset))))
+
+(def erase-line
+  "EL (erase in line): clears the row from the cursor on, in the
+  background colour on (as xterm and tmux do, `bce`)."
+  "\033[K")
+
+(defn band
+  "`line` on `style`'s background across its whole row, as eca-emacs
+  tints user messages: an erase (EL) in that colour fills the row first,
+  then `line` follows with its colours reset back to it. That's how the
+  terminal's history gets it: on a narrower terminal, an erased row
+  reflows without spilling into the next one, as spaces would (tmux).
+  JLine drops the erase: `eca-cli.render` turns it into spaces for the
+  live region and the full screen. `line` as it is when the style has no
+  background for this terminal."
+  [style line]
+  (let [on (sgr style)]
+    (if (= "" on)
+      line
+      (let [line (cond-> line (str/ends-with? line reset) (subs 0 (- (count line) (count reset))))]
+        (str on erase-line (str/replace line reset (str reset on)) reset)))))
 
 (defn merge-styles
   "Combine styles (maps, roles or vectors of roles); later ones win per

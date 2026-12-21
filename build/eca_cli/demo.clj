@@ -12,7 +12,8 @@
             [babashka.process :as p]
             [clojure.string :as str]
             [eca-cli.dist :as dist]
-            [eca-cli.term-html :as term-html]))
+            [eca-cli.term-html :as term-html]
+            [eca-cli.theme :as theme]))
 
 (def cols 100)
 (def rows 30)
@@ -69,7 +70,8 @@
 (defn- tmux [& args]
   (:out (p/sh (into ["tmux" "-L" socket "-f" "/dev/null"] args))))
 
-(defn- pane [] (tmux "capture-pane" "-p" "-e" "-t" "demo"))
+;; -N keeps the cells at the end of rows: a user message's band fills them.
+(defn- pane [] (tmux "capture-pane" "-p" "-e" "-N" "-t" "demo"))
 
 (defn- screen-text [] (tmux "capture-pane" "-p" "-t" "demo"))
 
@@ -83,10 +85,13 @@
              "bb -cp '" res ":" (classpath/get-classpath) "' -m eca-cli.core "
              "--workspace '" workspace "' --eca '" eca "'"))
   (tmux "set" "-t" "demo" "status" "off")
-  ;; tmux answers eca-cli's background colour query with the pane's: the
-  ;; scheme the frames are drawn in.
+  ;; tmux answers eca-cli's colour queries with the pane's: the scheme the
+  ;; frames are drawn in, its background and the palette's colours (the
+  ;; user messages' bar's), which no terminal outside would answer.
   (doseq [opt ["window-style" "window-active-style"]]
-    (tmux "set" "-t" "demo" opt (str "bg=" (:bg term-html/*scheme*)))))
+    (tmux "set" "-t" "demo" opt (str "bg=" (:bg term-html/*scheme*))))
+  (doseq [i theme/palette-indices]
+    (tmux "set" "-p" "-t" "demo" (str "pane-colours[" i "]") (nth (:base term-html/*scheme*) i))))
 
 (defn- wait-for
   "Until the screen shows `re` (a regex), or `ms` pass."

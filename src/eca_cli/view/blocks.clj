@@ -65,34 +65,134 @@
                                   (when (number? tps) (str (long tps) " tok/s"))
                                   (some->> cost str not-empty (str "$"))]))))
 
-(defn- render-box [label text width]
-  (let [box-w   (max 4 (- width 2))
+(defn- render-box
+  "`text` in a box `width` columns wide, titled `label`."
+  [label text width]
+  (let [box-w   (max 4 width)
         inner-w (max 1 (- box-w 4))
         fill-n  (max 0 (- box-w 4 (count label) 1))
-        top     (str "  " (paint :border "┌─ ") (paint :muted label)
+        top     (str (paint :border "┌─ ") (paint :muted label)
                      (paint :border (str " " (apply str (repeat fill-n "─")) "┐")))
-        bot     (str "  " (paint :border (str "└" (apply str (repeat (- box-w 2) "─")) "┘")))
+        bot     (paint :border (str "└" (apply str (repeat (- box-w 2) "─")) "┘"))
         side    (paint :border "│")
         lines   (when (seq (str text))
                   (mapcat (fn [line]
                             (let [wrapped (wrap/wrap-text line inner-w)]
                               (mapv (fn [l]
                                       (let [pad (apply str (repeat (max 0 (- inner-w (theme/width l))) " "))]
-                                        (str "  " side " " l pad " " side)))
+                                        (str side " " l pad " " side)))
                                     wrapped)))
                           (str/split-lines (str text))))]
     (vec (concat [top] lines [bot]))))
 
-(defn render-tool-icon [tool-call]
-  (case (:state tool-call)
-    :preparing (paint :muted "◌")
-    :run       (paint :warning "▸")
-    :running   (paint :accent "◌")
-    :called    (if (:error? tool-call)
-                 (paint :error "✗")
-                 (paint :success "✓"))
-    :rejected  (paint :error "✗")
-    (paint :muted "◌")))
+;; --- Blocks: a bar along their lines ---
+;;
+;; Tool calls, reasoning and hooks run along a bar coloured by what they are
+;; and how they're doing, as the other ECA clients draw them (eca-emacs' bars,
+;; the webview's cards), after a chevron telling they expand: › collapsed, ⌄
+;; expanded. The label follows the bar and a space, as in eca-emacs in a
+;; terminal; content goes one column further in, along the bar. The bar tells
+;; a tool call succeeded, failed or waits for approval: no ✓ or ✗.
+
+(def ^:private bar-glyph "▍")
+
+(def ^:private label-indent
+  "Columns before a block's label: chevron, bar, space."
+  3)
+
+(def content-indent
+  "Columns before a block's content: one further in than its label."
+  4)
+
+(defn- subagent?
+  "A tool call running a sub-agent: its `subagent` details, its steps, or the
+  native tool's name before those arrive (`eca-cli.chat/spawn-call?`)."
+  [item]
+  (boolean (or (:subagent-chat-id item) (seq (:sub-items item))
+               (and (= "spawn_agent" (:name item)) (contains? #{nil "eca"} (:server item))))))
+
+(defn bar-role
+  "The role colouring the bar along `item`, as eca-emacs and the webview
+  colour it: a tool call by its state (prepared or running, waiting for
+  approval, succeeded, failed or rejected); a sub-agent in its own colour
+  whatever its tool calls do, unless it failed; reasoning and hooks in the
+  colour of their label, a hook that failed in red."
+  [item]
+  (let [failed? (or (= :rejected (:state item))
+                    (and (= :called (:state item)) (boolean (:error? item))))]
+    (case (:type item)
+      :thinking :bar-reason
+      :hook     (if (= :failed (:status item)) :bar-error :bar-hook)
+      :user     :user-bar
+      (cond
+        failed?                   :bar-error
+        (subagent? item)          :bar-subagent
+        (= :called (:state item)) :bar-success
+        (= :run (:state item))    :bar-pending
+        :else                     :bar-running))))
+
+(defn label-role
+  "The role of a tool call's label, as eca-emacs colours it: green, the
+  colour of function names, whatever its state (its bar tells that); a
+  sub-agent's in its bar's colour, bold while it waits for approval."
+  [item]
+  (cond-> [(if (subagent? item) :bar-subagent :tool-label)]
+    (= :run (:state item)) (conj :bold)))
+
+(defn expandable?
+  "Whether `item`'s block has content to show expanded, which its chevron
+  tells: a tool call's arguments, output, diff, command or steps, a
+  thought's text, a hook's output."
+  [item]
+  (let [some-text? #(not (str/blank? (str %)))]
+    (case (:type item)
+      :thinking  (some-text? (:text item))
+      :hook      (some-text? (:out-text item))
+      :tool-call (boolean (or (some-text? (:args-text item)) (some-text? (:out-text item)) (:edit item)
+                              (get-in item [:arguments :command]) (seq (:sub-items item))))
+      false)))
+
+(defn- focus-text
+  "`s` highlighted, readable on dark and light terminals alike (reverse video
+  of a mid grey), just the text, not the rest of the row."
+  [s]
+  (paint :focus (theme/strip-ansi s)))
+
+(defn- along
+  "What a block's further lines start with: its bar, in `role`, under the
+  first line's, then the column of its label."
+  [role]
+  (str " " (paint role bar-glyph) " "))
+
+(defn content-prefix
+  "What the content lines of `item`'s block start with: its bar, then one
+  column further in than its label. An approval's keys line takes it too."
+  [item]
+  (str (along (bar-role item)) " "))
+
+(defn- block-lines
+  "A block's lines along its bar: `label-rows`, the first after its chevron
+  (when it expands) and its bar; then `content-rows`, one column further in;
+  then `nested` rows, the blocks of a sub-agent with their own bar after
+  this one, in the column of the label. Blank rows keep just the bar. A
+  focused block has its first row highlighted, chevron and bar aside."
+  [item label-rows content-rows nested]
+  (let [role    (bar-role item)
+        bar     (str " " (paint role bar-glyph))
+        line    (fn [prefix row] (if (str/blank? (theme/strip-ansi row)) bar (str prefix row)))
+        chevron (if (expandable? item) (paint :chevron (if (:expanded? item) "⌄" "›")) " ")
+        head    (cond-> (str (first label-rows)) (:focused? item) focus-text)]
+    (vec (concat [(str chevron (paint role bar-glyph) " " head)]
+                 (map #(line (along role) %) (rest label-rows))
+                 (map #(line (content-prefix item) %) content-rows)
+                 (map #(line (along role) %) nested)))))
+
+(defn- running-mark
+  "The mark a tool call being prepared or running ends its label with: the
+  only state its bar doesn't tell on its own, as in eca-emacs."
+  [item]
+  (when (#{:preparing :running} (:state item))
+    (paint (bar-role item) " ◌")))
 
 (def ^:private diff-max-lines 500)
 
@@ -175,7 +275,8 @@
   "A shell call as the command it runs. While it waits for approval
   (`:approval?`), or when it chains several commands, each command follows,
   coloured by what an approve & remember does with it: remembered already
-  (green), would be remembered (yellow), or always asks."
+  (green), would be remembered (yellow), or always asks. `width` columns,
+  as content of the block."
   [item width]
   (let [raw        (str (get-in item [:arguments :command]))
         cmds       (get-in item [:shell :commands])
@@ -184,7 +285,7 @@
                      (cond (nil? approval-key) nil
                            remembered?         :success
                            pending?            :warning))
-        inner-w    (max 1 (- width 4))
+        inner-w    (max 1 (- width 2))
         always?    (some #(nil? (:approval-key %)) cmds)
         breakdown? (or (> (count cmds) 1) (and pending? always?))
         raw-role   (when (= 1 (count cmds)) (role-of (first cmds)))
@@ -194,20 +295,20 @@
                            lines (-> (mapv #(paint (role-of c) %)
                                            (wrap/wrap-text (str/join " " (cons command args))
                                                            (max 1 (- inner-w 2))))
-                                     (prefixed (str "    " (paint :muted "↳") " ") "      "))
+                                     (prefixed (str "  " (paint :muted "↳") " ") "    "))
                            last' (str (peek lines) "  " (paint :muted note))]
                        (cond
                          (nil? note)                  lines
                          (<= (theme/width last') width) (conj (pop lines) last')
-                         :else                        (conj lines (str "      " (paint :muted note))))))]
+                         :else                        (conj lines (str "    " (paint :muted note))))))]
     (vec (concat
            (prefixed (mapv #(paint raw-role %) (wrap/wrap-text raw inner-w))
-                     (str "  " (paint :muted "$") " ") "    ")
+                     (str (paint :muted "$") " ") "  ")
            (when breakdown? (mapcat cmd-lines cmds))
            (when-let [wd (get-in item [:arguments :working_directory])]
-             [(str "  " (paint :muted (str "in " wd)))])
+             [(paint :muted (str "in " wd))])
            (when (get-in item [:shell :background?])
-             [(str "  " (paint :muted "runs in the background"))])))))
+             [(paint :muted "runs in the background")])))))
 
 (defn shell-result
   "A shell call's output split as the server writes it (`Exit code: N`, then
@@ -239,7 +340,8 @@
 
 (defn- shell-preview-lines
   "Claude Code style: the first lines of the output under a `⎿`, each kept to
-  one row, then how many more there are. Stderr is red when the call failed."
+  one row of `width` columns, then how many more there are. Stderr is red
+  when the call failed."
   [{:keys [stderr stdout exit]} width]
   (let [failed? (and exit (not (zero? exit)))
         clean   (fn [s] (-> (theme/strip-ansi s) (str/replace "\t" "  ") str/trimr))
@@ -251,7 +353,7 @@
         lines   (loop [ls lines] (if (and (seq ls) (str/blank? (second (peek ls)))) (recur (pop ls)) ls))
         shown   (take shell-preview-max-lines lines)
         more    (- (count lines) (count shown))
-        inner-w (max 1 (- width 4))
+        inner-w (max 1 (- width 2))
         rows    (if (seq shown)
                   (mapv (fn [[role l]]
                           (let [l (clean l)]
@@ -261,20 +363,20 @@
         rows    (cond-> rows
                   (pos? more) (conj (paint :muted (str "… +" more (if (= 1 more) " line" " lines")
                                                        " (ctrl+o to view)"))))]
-    (prefixed rows (str "  " (paint :muted "⎿") " ") "    ")))
+    (prefixed rows (str (paint :muted "⎿") " ") "  ")))
 
 (defn- steps-badge [item]
   (when (seq (:sub-items item))
     (paint :muted (str "  ▸ " (count (:sub-items item)) " steps"))))
 
-(defn- shell-collapsed-lines
+(defn- shell-collapsed-rows
   "A collapsed shell call, as Claude Code shows it: the whole command (up to
-  a few rows, its line breaks kept), then a preview of its output. A failed
-  call says its exit code; a background one says so."
-  [item icon duration width]
+  a few rows, its line breaks kept) as its label, then a preview of its
+  output as its content: [label-rows content-rows]. A failed call says its
+  exit code; a background one says so."
+  [item duration width]
   (let [cmd      (strip-cd-prefix (str/trim (str (get-in item [:arguments :command]))))
-        run?     (= :run (:state item))
-        inner-w  (max 1 (- width 4))
+        inner-w  (max 1 (- width label-indent 2))
         rows     (mapcat #(wrap/wrap-text % inner-w) (str/split-lines cmd))
         clipped? (> (count rows) shell-command-max-lines)
         rows     (cond-> (vec (take shell-command-max-lines rows))
@@ -284,25 +386,25 @@
                                               (aw/truncate l (dec inner-w) :tail "")
                                               l)
                                             "…"))))
-        rows     (mapv #(if run? (paint :bold %) %) rows)
+        rows     (mapv #(paint (label-role item) %) rows)
         res      (shell-result (:out-text item))
         exit     (:exit res)
         suffix   (str (when (and exit (not (zero? exit))) (paint :error (str "  exit " exit)))
                       (when (get-in item [:shell :background?]) (paint :muted "  · background"))
                       (steps-badge item)
                       (or duration ""))
-        lines    (prefixed rows (str icon " " (paint :muted "$") " ") "    ")
-        last'    (str (peek lines) suffix)
-        lines    (cond
-                   (str/blank? (theme/strip-ansi suffix)) lines
-                   (<= (theme/width last') width)        (conj (pop lines) last')
-                   :else                                 (conj lines (str "    " (str/triml suffix))))]
-    (vec (concat lines
-                 (case (:state item)
-                   :called   (shell-preview-lines res width)
-                   :running  [(str "  " (paint :muted "⎿") " " (paint :muted "running…"))]
-                   :rejected [(str "  " (paint :muted "⎿") " " (paint :muted "rejected"))]
-                   nil)))))
+        labels   (prefixed rows (str (paint :muted "$") " ") "  ")
+        last'    (str (peek labels) suffix)
+        labels   (cond
+                   (str/blank? (theme/strip-ansi suffix))           labels
+                   (<= (+ label-indent (theme/width last')) width)  (conj (pop labels) last')
+                   :else                                            (conj labels (str "  " (str/triml suffix))))]
+    [labels
+     (case (:state item)
+       :called   (shell-preview-lines res (- width content-indent))
+       :running  [(str (paint :muted "⎿") " " (paint :muted "running…"))]
+       :rejected [(str (paint :muted "⎿") " " (paint :muted "rejected"))]
+       nil)]))
 
 (defn display-path
   "`path` as shown above a diff: relative to the working directory when inside
@@ -326,82 +428,90 @@
          " " (paint :diff-add-mark (str "+" (or (:lines-added edit) 0)))
          " " (paint :diff-del-mark (str "−" (or (:lines-removed edit) 0))))))
 
-(defn- tool-call-lines [item width]
-  (let [icon     (render-tool-icon item)
-        name     (:name item)
+(defn- tool-call-lines
+  "A tool call along its bar. Collapsed, its label: its summary, a file
+  change's file and line counts, the answer to a question it asked, a
+  sub-agent's steps, how long it took. Expanded, its name and summary, then
+  its diff, its command and output, or its arguments and output, and a
+  sub-agent's blocks."
+  [item width]
+  (let [name     (:name item)
         summary  (or (:summary item) name)
         edit     (:edit item)
-        duration (some->> (format-duration (:total-ms item)) (str "  ") (paint :muted))]
-    (if (:expanded? item)
-      (let [header (str icon " " (paint :bold name) "  " (paint :muted summary) (or (edit-label edit) "")
-                        (steps-badge item) (or duration "") "  " (paint :muted "▾"))
+        duration (some->> (format-duration (:total-ms item)) (str "  ") (paint :muted))
+        inner-w  (max 1 (- width content-indent))
+        shell?   (and (:shell item) (get-in item [:arguments :command]))]
+    (cond
+      (:expanded? item)
+      (let [header (str (paint :bold name) "  " (paint (label-role item) summary) (or (edit-label edit) "")
+                        (steps-badge item) (or duration "") (or (running-mark item) ""))
             body   (cond
                      edit
                      (concat
                        (when (seq (str (:path edit)))
-                         (map #(str "  " (paint :accent %))
-                              (wrap/wrap-text (display-path (:path edit)) (max 1 (- width 2)))))
-                       (render-diff edit width))
+                         (map #(paint :accent %) (wrap/wrap-text (display-path (:path edit)) inner-w)))
+                       (render-diff edit inner-w))
 
-                     (and (:shell item) (get-in item [:arguments :command]))
+                     shell?
                      (let [res  (shell-result (:out-text item))
                            exit (:exit res)]
-                       (concat (shell-lines item width)
+                       (concat (shell-lines item inner-w)
                                (when res
                                  (render-box (if (and exit (not (zero? exit)))
                                                (str "Output · exit " exit)
                                                "Output")
                                              (or (shell-output-text res) "(no output)")
-                                             width))))
+                                             inner-w))))
 
                      :else
                      (concat
                        (when (:args-text item)
-                         (render-box "Arguments" (:args-text item) width))
+                         (render-box "Arguments" (:args-text item) inner-w))
                        (when (:out-text item)
-                         (render-box "Output" (:out-text item) width))))
-            subs   (when (seq (:sub-items item))
-                     (mapcat (fn [sub]
-                               (map #(str "  " %) (render-item-lines sub (- width 2))))
-                             (:sub-items item)))]
-        (vec (concat [header] body subs)))
-      (if (and (:shell item) (get-in item [:arguments :command]))
-        (shell-collapsed-lines item icon duration width)
-        (let [badge  (edit-label edit)
-              ;; A question it asked the user (ask_user), answered.
-              answer (cond
-                       (:cancelled? item)   (paint :muted "  ✗ cancelled")
-                       (some? (:answer item)) (str "  " (paint :success "→") " "
-                                                   (let [a (str/replace (str (:answer item)) #"\s+" " ")]
-                                                     (if (> (count a) 60) (str (subs a 0 59) "…") a))))
-              label  (if (= :run (:state item)) (paint :bold summary) summary)]
-          [(str icon " " label (or badge "") (or answer "") (steps-badge item) (or duration ""))])))))
+                         (render-box "Output" (:out-text item) inner-w))))
+            nested (mapcat #(render-item-lines % (max 1 (- width label-indent))) (:sub-items item))]
+        (block-lines item [header] body nested))
 
-(defn- thinking-lines [item width]
-  (let [label   (if (= :thought (:status item))
-                  (str "Thought" (some->> (format-duration (:total-ms item)) (str " for ")))
-                  "Thinking…")
-        icon    (if (:expanded? item) "▾" "▸")
-        header  (paint :thinking (str icon " " label))]
-    (if (:expanded? item)
-      (let [inner-w (max 1 (- width 2))
-            body    (when (seq (:text item))
-                      (mapcat #(map (fn [l] (str "  " (paint :thinking l)))
-                                    (wrap/wrap-text % inner-w))
-                              (str/split-lines (:text item))))]
-        (vec (cons header (or (seq body) [""]))))
-      [header])))
+      shell?
+      (let [[labels content] (shell-collapsed-rows item duration width)]
+        (block-lines item labels content nil))
 
-(defn- hook-lines [item width]
+      :else
+      (let [;; A question it asked the user (ask_user), answered.
+            answer (cond
+                     (:cancelled? item)     (paint :muted "  ✗ cancelled")
+                     (some? (:answer item)) (str "  " (paint :success "→") " "
+                                                 (let [a (str/replace (str (:answer item)) #"\s+" " ")]
+                                                   (if (> (count a) 60) (str (subs a 0 59) "…") a))))
+            label  (paint (label-role item) summary)]
+        (block-lines item
+                     [(str label (or (edit-label edit) "") (or answer "") (steps-badge item)
+                           (or duration "") (or (running-mark item) ""))]
+                     nil nil)))))
+
+(defn- thinking-lines
+  "Reasoning along its bar, in the colour of its label: `Thinking…`, then
+  `Thought for 3s`; expanded, its text."
+  [item width]
+  (let [label (if (= :thought (:status item))
+                (str "Thought" (some->> (format-duration (:total-ms item)) (str " for ")))
+                "Thinking…")
+        body  (when (and (:expanded? item) (seq (:text item)))
+                (mapcat #(map (fn [l] (paint :thinking l))
+                              (wrap/wrap-text % (max 1 (- width content-indent))))
+                        (str/split-lines (:text item))))]
+    (block-lines item [(paint :thinking label)] body nil)))
+
+(defn- hook-lines
+  "A hook along its bar: its name, in its bar's colour as eca-emacs has
+  it, and how it went; expanded, its output."
+  [item width]
   (let [status (:status item)
-        icon   (case status :failed (paint :error "✗") (paint :warning "⚑"))
         label  (case status :running "running…" :ok "ok" :failed "failed" "…")
-        head   (str icon " " (:name item) "  " (paint :muted label))]
-    (if (:expanded? item)
-      (vec (cons (str head "  " (paint :muted "▾"))
-                 (when (seq (str (:out-text item)))
-                   (render-box "Output" (:out-text item) width))))
-      [head])))
+        body   (when (and (:expanded? item) (seq (str (:out-text item))))
+                 (render-box "Output" (:out-text item) (max 4 (- width content-indent))))]
+    (block-lines item [(str (paint :bar-hook (:name item)) "  " (paint (if (= :failed status) :error :muted) label))]
+                 body nil)))
 
 (defn question-lines
   "A question's text (`eca-cli.question`), rendered as markdown."
@@ -440,29 +550,34 @@
         fill  (max 0 (- w 2 (theme/width label)))]
     [(str (paint :accent "──") (paint :accent-bold label) (paint :accent (apply str (repeat fill "─"))))]))
 
-(defn- focus-line
-  "A focused block's first line highlighted, readable on dark and light
-  terminals alike (reverse video of a mid grey). Not padded to the width:
-  JLine turns trailing spaces into an erase, which drops the reverse video."
-  [line]
-  (paint :focus (theme/strip-ansi line)))
+(def ^:private railed
+  "Item types drawn along a bar, which highlight their focus themselves,
+  their bar aside."
+  #{:user :tool-call :thinking :hook})
 
 (defn render-item-lines [item width]
   (let [lines
         (case (:type item)
           :user
-          ;; "┃ " bar = 2 cols on every line, like the user turn border in
-          ;; ECA's webview. Blank lines frame the message.
-          (let [body (markdown/render (:text item) (max 1 (- width 2)) {:at-refs? true})
-                bar  (paint :user-bar "┃")]
+          ;; The bar of blocks along the message, in their bar's column, as
+          ;; the other ECA clients mark user turns, on a background tinted
+          ;; from its colour across the rows, as eca-emacs has it
+          ;; (`theme/band`). The text stops short of the last column, which
+          ;; the live region leaves plain (`eca-cli.render/fill-erase`).
+          ;; Blank lines frame it.
+          (let [body (markdown/render (:text item) (max 1 (- width label-indent 1)) {:at-refs? true})
+                rows (vec (if (seq body) body [""]))
+                rows (cond-> rows (:focused? item) (update 0 focus-text))
+                bar  (str " " (paint :user-bar bar-glyph))]
             (-> [""]
-                (into (map #(if (= "" %) bar (str bar " " %))) (if (seq body) body [""]))
+                (into (map #(theme/band :user-band (if (str/blank? (theme/strip-ansi %)) bar (str bar " " %))))
+                      rows)
                 (conj "")))
 
           (:assistant-text :streaming-text)
-          ;; "◆ " marker = 2 cols; continuation lines indent 2.
-          (prefixed (markdown/render (:text item) (max 1 (- width 2)))
-                    (str (paint :assistant "◆") " ") "  ")
+          ;; From the first column, no marker, as eca-emacs: the bars of
+          ;; blocks and user messages tell the rest apart.
+          (vec (markdown/render (:text item) (max 1 width)))
 
           :server-note
           ;; The server's own messages (command output such as /context,
@@ -476,7 +591,7 @@
           ;; What the turn used, right under its answer (see
           ;; `eca-cli.view/separated?`): muted, aligned with the answer's text.
           (if-let [text (turn-usage-text item)]
-            (mapv #(str "  " (paint :muted %)) (wrap/wrap-text text (max 1 (- width 2))))
+            (mapv #(paint :muted %) (wrap/wrap-text text (max 1 width)))
             [])
 
           :tool-call (tool-call-lines item width)
@@ -503,10 +618,10 @@
             (prefixed (wrap/wrap-text text (max 1 (- width 2))) (str icon " ") "  "))
 
           [])]
-    (if (and (:focused? item) (seq lines))
-      ;; The first line with something on it: a user message opens on a blank.
+    (if (and (:focused? item) (seq lines) (not (railed (:type item))))
+      ;; The first line with something on it.
       (let [i (or (first (keep-indexed #(when-not (str/blank? (theme/strip-ansi %2)) %1) lines)) 0)]
-        (assoc (vec lines) i (focus-line (nth lines i))))
+        (assoc (vec lines) i (focus-text (nth lines i))))
       lines)))
 
 (defn copy-text

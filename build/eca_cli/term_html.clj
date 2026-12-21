@@ -28,6 +28,11 @@
 
 (def ^:dynamic *scheme* (:catppuccin-mocha schemes))
 
+(def ^:dynamic *columns*
+  "The screen's width, which an erase (EL) in a background colour fills up
+  to, as a terminal does (`eca-cli.theme/band`). Nil: erases fill nothing."
+  nil)
+
 (defn hex->rgb [s] (mapv #(Integer/parseInt (subs s % (+ % 2)) 16) [1 3 5]))
 
 (defn- xterm256 [n]
@@ -86,25 +91,32 @@
 
 (defn line->html
   "One terminal line as cells of their width; [html state] (tmux carries
-  styles and the charset over lines)."
+  styles and the charset over lines). An erase (EL) in a background colour
+  fills the row with it up to `*columns*`."
   [line [st0 acs0]]
   (let [sb (StringBuilder.) n (count line)]
-    (loop [i 0 st st0 acs? acs0]
+    (loop [i 0 st st0 acs? acs0 col 0 fill nil]
       (if (>= i n)
-        [(str sb) [st acs?]]
+        (do (when (and fill *columns* (< col *columns*))
+              ;; A space in it, or the empty span has no height.
+              (.append sb (str "<span style=\"display:inline-block;width:" (- *columns* col) "ch;"
+                               "background:" fill ";\"> </span>")))
+            [(str sb) [st acs?]])
         (let [c (.charAt ^String line i)]
           (cond
             (and (= \u001b c) (< (inc i) n) (= \[ (.charAt ^String line (inc i))))
             (let [end    (loop [j (+ i 2)] (if (or (>= j n) (Character/isLetter (.charAt ^String line j))) j (recur (inc j))))
-                  params (->> (str/split (subs line (+ i 2) (min end n)) #";") (remove str/blank?) (mapv parse-long))]
-              (recur (inc end) (if (and (< end n) (= \m (.charAt ^String line end))) (sgr st params) st) acs?))
+                  params (->> (str/split (subs line (+ i 2) (min end n)) #";") (remove str/blank?) (mapv parse-long))
+                  final  (when (< end n) (.charAt ^String line end))]
+              (recur (inc end) (if (= \m final) (sgr st params) st) acs? col
+                     (if (and (= \K final) (empty? params)) (:bg st) fill)))
 
             (and (= \u001b c) (< (+ i 2) n) (#{\( \)} (.charAt ^String line (inc i))))
-            (recur (+ i 3) st (if (= \( (.charAt ^String line (inc i))) (= \0 (.charAt ^String line (+ i 2))) acs?))
+            (recur (+ i 3) st (if (= \( (.charAt ^String line (inc i))) (= \0 (.charAt ^String line (+ i 2))) acs?) col fill)
 
-            (= \u000e c) (recur (inc i) st true)
-            (= \u000f c) (recur (inc i) st false)
-            (= \u001b c) (recur (+ i 2) st acs?)
+            (= \u000e c) (recur (inc i) st true col fill)
+            (= \u000f c) (recur (inc i) st false col fill)
+            (= \u001b c) (recur (+ i 2) st acs? col fill)
 
             :else
             (let [cp-end (+ i (Character/charCount (.codePointAt ^String line (int i))))
@@ -112,7 +124,7 @@
                   ch     (if acs? (get acs c raw) raw)
                   w      (max 1 (.columnLength (AttributedString. ^String ch)))]
               (.append sb (str "<span style=\"display:inline-block;width:" w "ch;" (css st) "\">" (esc ch) "</span>"))
-              (recur cp-end st acs?))))))))
+              (recur cp-end st acs? (+ col w) fill))))))))
 
 (defn screen-pre
   "A screen (its lines) as a `<pre>` in `*scheme*`'s colours."

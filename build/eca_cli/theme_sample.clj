@@ -1,10 +1,12 @@
 (ns eca-cli.theme-sample
   "A sample chat screen drawn with eca-cli's real renderers, every colour
-  role in it: a prompt with a file reference, a thought, tool calls (a
-  read, an expanded edit, a shell command), an answer in markdown
-  (headings, bold, inline code, a link, lists, code blocks, a quote, a
-  table), what the turn used, then the prompt and the status line. For
-  `bb theme` (`eca-cli.theme-preview`).
+  role in it: a prompt with a file reference, a thought, tool calls in every
+  state their bar tells (a read, a failed fetch, an expanded edit, a shell
+  command, a sub-agent; in a turn still running, a search running and a
+  file waiting for approval), an answer in markdown (headings, bold, inline
+  code, a link, lists, code blocks, a quote, a table), what the turn used,
+  then the prompt and the status line. For `bb theme`
+  (`eca-cli.theme-preview`).
 
   Only long-standing public renderers are used, so the same sample draws
   with any version of eca-cli: before/after comparisons."
@@ -56,7 +58,10 @@
 (def items
   [{:type :user :text "Add retries with backoff to fetch in @src/my_app/http.clj"}
    {:type :thinking :status :thought :total-ms 3200 :text "The client throws on timeouts…"}
-   {:type :tool-call :state :called :name "read_file" :summary "Reading http.clj" :total-ms 40}
+   {:type :tool-call :state :called :name "read_file" :summary "Reading http.clj" :total-ms 40
+    :args-text "{\"path\":\"src/my_app/http.clj\"}" :out-text "(ns my-app.http …)"}
+   {:type :tool-call :state :called :error? true :name "fetch" :summary "Fetching example.com/status"
+    :args-text "{\"url\":\"https://example.com/status\"}" :out-text "Connection refused"}
    {:type :tool-call :state :called :name "edit_file" :summary "Editing" :expanded? true
     :edit {:path "src/my_app/http.clj" :diff diff :lines-added 7 :lines-removed 3}}
    {:type :tool-call :state :called :name "shell_command" :summary "bb test" :total-ms 4100
@@ -66,9 +71,19 @@
                    "Testing my-app.http-test\n"
                    "Ran 4 tests containing 9 assertions.\n"
                    "0 failures, 0 errors.\n")}
+   {:type :tool-call :state :called :name "spawn_agent" :summary "explorer: who calls fetch"
+    :subagent-chat-id "sub-1" :total-ms 9100 :args-text "{\"agent\":\"explorer\"}"
+    :sub-items [{:type :tool-call :state :called :name "grep" :summary "Searching: fetch"}
+                {:type :assistant-text :text "Only `my-app.core/-main` calls it."}]}
    {:type :assistant-text :text answer}
    {:type :turn-usage :model "anthropic/claude-sonnet-4-5" :total-ms 14200
-    :output-tokens 1300 :tps 87 :cost "0.04"}])
+    :output-tokens 1300 :tps 87 :cost "0.04"}
+   {:type :user :text "Now add a test for the retry path"}
+   {:type :thinking :status :thinking}
+   {:type :tool-call :state :running :name "grep" :summary "Searching: retry?"
+    :args-text "{\"pattern\":\"retry?\"}"}
+   {:type :tool-call :state :run :name "write_file" :summary "Creating test/my_app/http_test.clj"
+    :args-text "{\"path\":\"test/my_app/http_test.clj\"}"}])
 
 (def state
   "What the status line reads."

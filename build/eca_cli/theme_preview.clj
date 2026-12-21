@@ -36,7 +36,8 @@
 
 (defn- detect!
   "What eca-cli's TUI makes of this terminal: `terminal/setup-colors!`, then
-  its answer to the background colour query, given half a second."
+  its answers to the colour queries (background, palette), given half a
+  second."
   []
   (let [t     (term/create-terminal)
         attrs (term/enter-raw-mode t)]
@@ -45,10 +46,13 @@
       (let [km       (#'eca-cli.program/keymap t)
             deadline (+ (System/currentTimeMillis) 500)]
         (loop []
-          (let [osc (some #(when (= :osc (:type %)) (:text %)) (#'eca-cli.program/read-events t km))]
-            (cond
-              osc                                      (terminal/background-answered! osc)
-              (< (System/currentTimeMillis) deadline)  (recur)))))
+          (doseq [e (#'eca-cli.program/read-events t km)
+                  :when (= :osc (:type e))]
+            (terminal/colors-answered! (:text e)))
+          (when (and (< (System/currentTimeMillis) deadline)
+                     (not (and (:background theme/*profile*)
+                               (every? (or (:palette theme/*profile*) {}) theme/palette-indices))))
+            (recur))))
       (finally
         (term/set-attributes t attrs)
         (term/close t)))))
@@ -62,9 +66,12 @@
     polarity   (-> (dissoc :background) (assoc :polarity polarity :source :override))))
 
 (defn- scheme-profile
-  "The profile of a terminal showing `scheme`: its background answered."
+  "The profile of a terminal showing `scheme`: its background and palette
+  answered."
   [scheme {:keys [colors]}]
-  (terminal/with-background {:colors (or colors theme/truecolor)} (term-html/hex->rgb (:bg scheme))))
+  (reduce (fn [profile i] (terminal/with-palette profile i (term-html/hex->rgb (nth (:base scheme) i))))
+          (terminal/with-background {:colors (or colors theme/truecolor)} (term-html/hex->rgb (:bg scheme)))
+          theme/palette-indices))
 
 (defn- png!
   "The sample in each of `schemes`, side by side, into `out`."
@@ -74,7 +81,8 @@
                                       (throw (ex-info (str "unknown scheme: " (name k) "; one of "
                                                            (str/join ", " (map name (keys term-html/schemes)))) {})))]]
                  (binding [theme/*profile*      (scheme-profile scheme opts)
-                           term-html/*scheme*   scheme]
+                           term-html/*scheme*   scheme
+                           term-html/*columns*  sample/width]
                    (let [lines (sample/lines)]
                      {:rows (count lines)
                       :html (str "<div style='display:inline-block;vertical-align:top;margin:0 10px 12px'>"

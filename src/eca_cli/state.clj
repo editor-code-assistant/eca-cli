@@ -444,10 +444,10 @@
       (= :window-size (:type msg))
       [(-> state (assoc :width (:width msg) :height (:height msg)) view/rebuild-lines) nil]
 
-      ;; The terminal's answer to `terminal/background-query` (any other
-      ;; OSC reply is dropped): drawn again for its background.
+      ;; The terminal's answers to `terminal/ask-colors!` (any other OSC
+      ;; reply is dropped): drawn again for its background and palette.
       (= :osc (:type msg))
-      [(cond-> state (terminal/background-answered! (:text msg)) view/rebuild-lines) nil]
+      [(cond-> state (terminal/colors-answered! (:text msg)) view/rebuild-lines) nil]
 
       (= :eca-error (:type msg))
       [(-> state

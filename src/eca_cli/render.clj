@@ -19,8 +19,10 @@
   cleared to establish a fresh drawing origin.
 
   `plan` decides what a frame takes (pure); the rest does it."
-  (:require [charm.render.screen :as scr]
-            [charm.terminal :as term])
+  (:require [charm.ansi.width :as aw]
+            [charm.render.screen :as scr]
+            [charm.terminal :as term]
+            [clojure.string :as str])
   (:import [java.util ArrayList Collection]
            [org.jline.terminal Terminal]
            [org.jline.utils AttributedString Display]))
@@ -118,12 +120,34 @@
   (doto (Display. terminal fullscreen?)
     (.resize (int height) (int width))))
 
+(def ^:private erase-re
+  "A colour, then an erase (EL) filling the rest of the row with it: a
+  band (`eca-cli.theme/band`)."
+  #"(\u001b\[[0-9;:]*m)\u001b\[K")
+
+(defn fill-erase
+  "`line` as JLine can draw it `width` columns wide. JLine drops an erase
+  (EL), with which a band fills its row (`eca-cli.theme/band`): spaces in
+  the erase's colour fill it instead, up to the last column, left plain.
+  The plain column resets the colours before JLine moves to the next row:
+  it moves first, and a terminal that scrolls then fills the row coming
+  in with the background still on (tmux does)."
+  [line width]
+  (if-let [[erase on] (re-find erase-re line)]
+    (let [s   (str/replace-first line erase on)
+          pad (- width 1 (aw/string-width s))]
+      (cond
+        (neg? pad)  s
+        (zero? pad) (str s "\u001b[0m ")
+        :else       (str s on (apply str (repeat pad " ")) "\u001b[0m ")))
+    line))
+
 (defn- attributed
   "Hard-line boundaries matter to Display.resize in both rendering modes:
   without them it concatenates short independent rows when reflowing."
   [lines width]
   (ArrayList. ^Collection (mapv #(AttributedString/fromAnsi
-                                   (str (scr/truncate-line % width) "\n"))
+                                   (str (scr/truncate-line (fill-erase % width) width) "\n"))
                                 lines)))
 
 (defn- draw-lines! [^Display d lines width]

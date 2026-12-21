@@ -84,7 +84,7 @@
           s  (press (ask s0 7 :toolCallId "tc9") :enter)]
       (is (= 1 (count (:items s))))
       (is (= "Postgres" (:answer (first (:items s)))))
-      (is (= "✓ Q: Which DB?  → Postgres"
+      (is (= " ▍ Q: Which DB?  → Postgres"
              (theme/strip-ansi (first (blocks/render-item-lines (assoc (first (:items s)) :state :called) 80))))))))
 
 (deftest question-queue-test

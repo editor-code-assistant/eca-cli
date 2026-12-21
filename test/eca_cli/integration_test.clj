@@ -30,6 +30,14 @@
 (defn- screen []
   (:out (sh "tmux" "capture-pane" "-p" "-t" session)))
 
+(defn- focus-shown?
+  "Whether a focused block shows: its label in reverse video. tmux sends
+  reverse video as its own `ESC[7m`, then the text's colour; the input's
+  cursor is reverse video too, on a space, not a letter."
+  []
+  (boolean (re-find #"\u001b\[(?:0;)?7m(?:\u001b\[[0-9;]*m)*[A-Za-z]"
+                    (:out (sh "tmux" "capture-pane" "-p" "-e" "-t" session)))))
+
 (defn- wait-for!
   "Poll screen until pred returns truthy or timeout elapses.
    Returns the matching screen content. Throws ex-info on timeout
@@ -144,8 +152,9 @@
         (Thread/sleep 1500)
         ;; Wait for response to complete — app returns to :ready
         (let [s (wait-for! (has "SAFE") 30000)]
-          ;; Message text must NOT appear as AI output (◆ prefix = echoed)
-          (is (not (str/includes? s (str "◆ " msg))))
+          ;; Message text must NOT appear as AI output (starting a line:
+          ;; the user's message runs along its bar)
+          (is (not (re-find (re-pattern (str "(?m)^" (java.util.regex.Pattern/quote msg))) s)))
           ;; Text appears exactly once in the visible screen (user item only)
           (is (= 1 (count (re-seq (re-pattern (java.util.regex.Pattern/quote msg)) s)))))))
     (finally (kill!))))
@@ -461,17 +470,17 @@
     (sh "touch" "/tmp/eca-cli-itest/phase5-sentinel.txt")
     (keys! "Read the file /tmp/eca-cli-itest/phase5-sentinel.txt" "Enter")
 
-    (testing "15: collapsed tool block with ✓ visible after agent fully finishes"
-      ;; Wait for :ready (\n>\n) AND ✓ — not just SAFE (which is always present)
-      (wait-for! #(and (str/includes? % "\n>\n") (str/includes? % "✓")) 60000)
-      (is (str/includes? (screen) "✓")))
+    (testing "15: collapsed tool block, its chevron and bar, visible after agent fully finishes"
+      ;; Wait for :ready (\n>\n) AND a block's › and bar — not just SAFE (always present)
+      (wait-for! #(and (str/includes? % "\n>\n") (str/includes? % "›▍")) 60000)
+      (is (str/includes? (screen) "›▍")))
 
-    (testing "16: Tab moves focus — › indicator visible on first focusable item"
+    (testing "16: Tab moves focus — the first focusable item's label highlighted"
       (keys! "Tab")
       (Thread/sleep 300)
-      (is (str/includes? (screen) "›")))
+      (is (focus-shown?)))
 
-    (testing "17: Tab to tool call + Enter expands — ▾ and Arguments box visible"
+    (testing "17: Tab to tool call + Enter expands — ⌄ and Arguments box visible"
       ;; The agent may have thinking blocks before the tool call in render order.
       ;; Tab+Enter each item; if Arguments does not appear (thinking block, no args),
       ;; collapse it and advance to the next until we hit the tool call.
@@ -486,20 +495,20 @@
             (Thread/sleep 100)
             (recur (inc n)))))
       (let [s (screen)]
-        (is (str/includes? s "▾"))
+        (is (str/includes? s "⌄"))
         (is (str/includes? s "Arguments"))))
 
-    (testing "18: Enter collapses block — ▾ gone"
+    (testing "18: Enter collapses block — ⌄ gone"
       (keys! "Enter")
       (Thread/sleep 300)
-      (is (not (str/includes? (screen) "▾"))))
+      (is (not (str/includes? (screen) "⌄"))))
 
-    (testing "19: Escape clears focus — › gone"
+    (testing "19: Escape clears focus — no label highlighted"
       (keys! "Tab")
       (Thread/sleep 200)
       (keys! "Escape")
       (Thread/sleep 200)
-      (is (not (str/includes? (screen) "›"))))
+      (is (not (focus-shown?))))
 
     (finally
       (sh "rm" "-f" "/tmp/eca-cli-itest/phase5-sentinel.txt")

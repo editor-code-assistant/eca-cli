@@ -96,14 +96,14 @@
       (is (= 5 (count lines)))
       (is (clojure.string/includes? (second lines) "hi"))
       (is (= "" (last lines)))
-      (is (str/starts-with? (theme/strip-ansi (nth lines 3)) "◆ "))
+      (is (= "hello" (theme/strip-ansi (nth lines 3))))
       (is (= {0 [0 3] 1 [3 5]} spans))))
 
   (testing "with current-text appended as streaming (+ blank); streaming has no span entry"
     (let [{:keys [lines spans]} (view/rebuild-chat-lines [{:type :user :text "hi"}] "typing..." 80)]
       (is (= 5 (count lines)))
       (is (= "" (last lines)))
-      (is (str/starts-with? (theme/strip-ansi (nth lines 3)) "◆ "))
+      (is (= "typing..." (theme/strip-ansi (nth lines 3))))
       (is (= {0 [0 3]} spans))))
 
   (testing "empty current-text not appended"
@@ -116,7 +116,7 @@
                                    {:type :tool-call :id "b" :state :called :summary "two"}
                                    {:type :assistant-text :text "done"}]
                                   "" 80)]
-      (is (= ["✓ one" "✓ two" "" "◆ done" ""] (mapv theme/strip-ansi lines)))
+      (is (= [" ▍ one" " ▍ two" "" "done" ""] (mapv theme/strip-ansi lines)))
       (is (= {0 [0 1] 1 [1 3] 2 [3 5]} spans))))
 
   (testing "an expanded block keeps its blank line"
@@ -128,12 +128,12 @@
 
   (testing "what a turn used sits right under the end of the turn, then the usual blank line"
     (let [usage {:type :turn-usage :model "m" :total-ms 1000 :output-tokens 5}]
-      (is (= ["" "┃ hi" "" "◆ done" "  m · 1.0s · 5 output tokens" "" "" "┃ again" ""]
+      (is (= ["" " ▍ hi" "" "done" "m · 1.0s · 5 output tokens" "" "" " ▍ again" ""]
              (mapv theme/strip-ansi (:lines (view/rebuild-chat-lines
                                               [{:type :user :text "hi"} {:type :assistant-text :text "done"}
                                                usage {:type :user :text "again"}]
                                               "" 80)))))
-      (is (= ["✓ one" "  m · 1.0s · 5 output tokens" ""]
+      (is (= [" ▍ one" "m · 1.0s · 5 output tokens" ""]
              (mapv theme/strip-ansi (:lines (view/rebuild-chat-lines
                                               [{:type :tool-call :id "a" :state :called :summary "one"} usage]
                                               "" 80))))
@@ -147,7 +147,7 @@
         (is (true? @pending))
         (is (= [] (:chat-lines s)))))
     (testing "otherwise it rebuilds"
-      (is (= ["◆ hi" ""] (mapv theme/strip-ansi (:chat-lines (view/rebuild-lines state))))))))
+      (is (= ["hi" ""] (mapv theme/strip-ansi (:chat-lines (view/rebuild-lines state))))))))
 
 ;; --- Inline: the terminal's history and the live region ---
 
@@ -643,7 +643,12 @@
       (is (clojure.string/includes? out "new"))
       (is (clojure.string/includes? out "[y] approve  [n] reject  [Y] allow for this chat"))
       ;; prompt sits on its own line, below the diff
-      (is (< (.indexOf out "@@") (.indexOf out "[y] approve")))))
+      (is (< (.indexOf out "@@") (.indexOf out "[y] approve")))
+      (testing "along the block's bar, amber while it waits for approval"
+        (is (clojure.string/starts-with? out "⌄▍ edit_file"))
+        (is (clojure.string/includes? out "\n ▍  [y] approve"))
+        (is (clojure.string/includes? (view/render-approval state)
+                                      (str " " (theme/paint :bar-pending "▍") "  " (theme/sgr :key-desc) "["))))))
 
   (testing "non-edit tool call still renders block + prompt (fallback intact)"
     (let [state {:mode :approving :width 80

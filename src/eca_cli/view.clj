@@ -321,9 +321,10 @@
 
 (defn render-approval
   "Render the pending tool call through the shared block renderer, force-expanded
-  (so a file edit shows its diff), followed by the `[y/n/Y]` prompt line. One
-  block renderer, two mount points — the diff can never drift between the
-  approval surface and the completed block."
+  (so a file edit shows its diff), followed by the `[y/n/Y]` prompt line along
+  its bar, as eca-emacs keeps its approval lines. One block renderer, two
+  mount points — the diff can never drift between the approval surface and
+  the completed block."
   [state]
   (when-let [{:keys [tool-call-id]} (:pending-approval state)]
     (let [tool     (get-in state [:tool-calls tool-call-id])
@@ -338,9 +339,9 @@
           ;; Shell calls remember just their commands; nothing left to remember, no Y.
           y-desc   (cond (nil? remember) "allow for this chat"
                          (seq remember)  (str "remember " (str/join ", " remember)))
-          room     (- width (theme/width base) 6)]
+          room     (- width blocks/content-indent (theme/width base) 6)]
       (str (str/join "\n" lines)
-           "\n" base
+           "\n" (blocks/content-prefix item) base
            (when (and y-desc (> room 8))
              (str "  " (key "Y" (theme/merge-styles :success :bold)) " "
                   (theme/paint :key-desc (clip y-desc room))))))))

@@ -34,6 +34,17 @@
     (is (= "" (theme/sgr {:fg 1 :bg 2})) "colours dropped")
     (is (= "\033[1m" (theme/sgr {:fg 1 :bold true})) "attributes kept")))
 
+(deftest italic-test
+  (testing "italic where the terminal shows it"
+    (is (= "\033[3m" (theme/sgr {:italic true})))
+    (with-profile {:colors theme/truecolor :polarity :dark :italic? true}
+      (is (= "\033[3;38;5;246m" (theme/sgr :thinking)))))
+  (testing "not where it shows reversed (tmux with a screen TERM): reasoning is just grey"
+    (with-profile {:colors theme/truecolor :polarity :dark :background [40 42 54] :italic? false}
+      (is (= "\033[38;5;246m" (theme/sgr :thinking)))
+      (is (= "\033[1m" (theme/sgr {:bold true :italic true})) "the rest stays")
+      (is (= "" (theme/sgr {:italic true}))))))
+
 (deftest paint-test
   (is (= "\033[31mx\033[0m" (theme/paint {:fg 1} "x")))
   (is (= "x" (theme/paint {} "x")) "no style, no escapes")
@@ -187,7 +198,39 @@
       (is (= {:bg 22} (:diff-add r)))
       (is (= {:fg 3 :bg 237} (:md-code r))))
     (let [r (theme/roles {:colors 256 :polarity :light})]
-      (is (= {:bg 254} (:md-code r)) "the terminal's text colour on light chips"))))
+      (is (= {:bg 254} (:md-code r)) "the terminal's text colour on light chips")))
+  (testing "user messages: tinted from their bar's colour as the terminal told it, as eca-emacs"
+    (let [dracula {:colors theme/truecolor :polarity :dark :background [40 42 54]}]
+      (is (= [70 63 93] (theme/tint (assoc dracula :palette {4 [189 147 249]}) :user))
+          "20% of Dracula's purple")
+      (is (= {:bg [70 63 93]} (:user-band (theme/roles (assoc dracula :palette {4 [189 147 249]}))))))
+    (is (= [215 233 241] (theme/tint {:colors theme/truecolor :polarity :light :background [250 250 250]
+                                      :palette {4 [1 132 188]}} :user))
+        "14% of One Half Light's blue")
+    (is (= [60 60 91] (theme/tint {:colors theme/truecolor :polarity :dark :background [40 42 54]} :user))
+        "a blue-violet until the terminal tells its colour")
+    (is (= 236 (theme/tint {:colors 256 :polarity :dark :palette {4 [189 147 249]}} :user)))
+    (is (= 189 (theme/tint {:colors 256 :polarity :light} :user)))
+    (is (= {} (:user-band (theme/roles {:colors theme/truecolor}))) "no band while the background is unknown")))
+
+(deftest band-test
+  (with-profile {:colors theme/truecolor :polarity :dark :background [40 42 54] :palette {4 [189 147 249]}}
+    (let [on (theme/sgr :user-band)]
+      (testing "an erase in the band's colour fills the row, then the line, its resets back to the band"
+        (is (= "\033[48;2;70;63;93m" on))
+        (is (= (str on "\033[K" " " (theme/sgr :user-bar) "▍" theme/reset on " hi" theme/reset)
+               (theme/band :user-band (str " " (theme/paint :user-bar "▍") " hi"))))
+        (is (= (str on "\033[K" (theme/sgr :bold) "x" theme/reset on "y" theme/reset)
+               (theme/band :user-band (str (theme/paint :bold "x") "y")))
+            "the line's own styles keep their place")
+        (is (= " ▍ hi" (theme/strip-ansi (theme/band :user-band " ▍ hi"))))
+        (is (= 5 (theme/width (theme/band :user-band " ▍ hi"))) "the erase has no width"))))
+  (testing "no band colour (unknown background, NO_COLOR): the line as it is"
+    (with-profile {:colors theme/truecolor}
+      (is (= " ▍ hi" (theme/band :user-band " ▍ hi"))))
+    (binding [theme/*color?* false]
+      (with-profile {:colors theme/truecolor :polarity :dark :background [40 42 54]}
+        (is (= " ▍ hi" (theme/band :user-band " ▍ hi")))))))
 
 (deftest set-profile-test
   (let [before theme/*profile*]

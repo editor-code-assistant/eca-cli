@@ -209,6 +209,24 @@
   (is (= ["abcd\n"] (mapv str (#'render/attributed ["abcdefgh"] 4)))
       "truncate before appending the delimiter"))
 
+(def ^:private on "\u001b[48;5;236m")
+
+(deftest fill-erase-test
+  (testing "a band's erase becomes spaces in its colour, up to a plain last column"
+    (is (= (str on " ▍ hi" on "     " "\u001b[0m ")
+           (render/fill-erase (str on "\u001b[K ▍ hi") 11)))
+    (is (= (str " ▍ hi" (apply str (repeat 6 " ")) "\n")
+           (str (first (#'render/attributed [(str on "\u001b[K ▍ hi\u001b[0m")] 11))))
+        "the row's width, the last column too"))
+  (testing "past the column before last, nothing to fill"
+    (is (= (str on " ▍ hi there" "\u001b[0m ") (render/fill-erase (str on "\u001b[K ▍ hi there") 12)))
+    (is (= (str on " ▍ hi there!") (render/fill-erase (str on "\u001b[K ▍ hi there!") 12))))
+  (testing "after a prefix: the band starts where the erase is"
+    (is (= (str " ▍ " on "x" on "  " "\u001b[0m ") (render/fill-erase (str " ▍ " on "\u001b[Kx") 7))))
+  (testing "other lines are left alone"
+    (is (= "plain" (render/fill-erase "plain" 80)))
+    (is (= "\u001b[31mred\u001b[0m" (render/fill-erase "\u001b[31mred\u001b[0m" 80)))))
+
 ;; Only memory streams: never attach these tests to the user's terminal.
 (defn- with-terminal [width height f]
   (let [out (ByteArrayOutputStream.)]
@@ -229,6 +247,27 @@
 (defn- resize-terminal! [^Terminal terminal renderer width height now]
   (.setSize terminal (Size. width height))
   (render/resize! renderer width height now))
+
+(deftest band-output-test
+  (testing "live, JLine draws the band as coloured spaces and resets before the next row"
+    (with-terminal 20 6
+      (fn [terminal out]
+        (let [renderer (render/create terminal)
+              band     (str on "\u001b[K ▍ hi\u001b[0m")]
+          (render/frame! renderer {:fullscreen? false :content (str band "\nnext")} 0)
+          (let [text (output-text out)]
+            (is (str/includes? text (str on " ▍ hi" (apply str (repeat 14 " ")) "\u001b[0m ")))
+            (is (not (str/includes? text "\u001b[K")) "no erase: JLine would drop it"))))))
+  (testing "printed to the history, the erase stays: it reflows without spilling"
+    (with-terminal 20 6
+      (fn [terminal out]
+        (let [renderer (render/create terminal)
+              band     (str on "\u001b[K ▍ hi\u001b[0m")
+              frame    {:fullscreen? false :content "prompt"
+                        :history {:epoch 1 :committed 1 :total 1 :removals []
+                                  :lines (fn [_ _] [band])}}]
+          (render/frame! renderer frame 0)
+          (is (re-find (re-pattern (str (Pattern/quote band) "\r+\n")) (output-text out))))))))
 
 (deftest output-preserves-history-test
   (with-terminal 80 24

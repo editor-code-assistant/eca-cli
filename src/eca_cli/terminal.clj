@@ -90,14 +90,26 @@
       (#{"dark" "light"} theme) [(keyword theme) :override]
       bg                        [(if (or (<= 0 bg 6) (= 8 bg)) :dark :light) :colorfgbg])))
 
+(defn italics?
+  "Whether a terminal of type `term-type` (`TERM`) shows italics as such.
+  Not the `screen` ones (`screen-256color`, `screen.xterm-256color`…):
+  their terminfo has no italics, its standout being italics' escape, and
+  tmux draws italics as standout, reverse video, in a pane of that type,
+  which is its `default-terminal` (tmux-sensible sets `screen-256color`).
+  `tmux-256color` has them."
+  [term-type]
+  (not (str/starts-with? (str term-type) "screen")))
+
 (defn color-profile
   "What's known of `terminal`'s colours without asking it (see
   `eca-cli.theme/*profile*`): how many it shows, and its background's
-  polarity when `env` tells it, with where that came from (`:source`)."
+  polarity when `env` tells it, with where that came from (`:source`);
+  whether it shows italics, by its type in `env`."
   [terminal env]
   (let [[polarity source] (env-polarity env)]
     (cond-> {:colors (color-level terminal)}
-      polarity (assoc :polarity polarity :source source))))
+      polarity                         (assoc :polarity polarity :source source)
+      (not (italics? (get env "TERM"))) (assoc :italic? false))))
 
 (def background-query
   "OSC 11 with `?`: the terminal answers with its background colour, as
@@ -105,21 +117,31 @@
   don't know it stay quiet."
   "\u001b]11;?\u001b\\")
 
-(defn ask-background?
-  "Whether to ask the terminal for its background colour: not when the
-  user said what it is, nor with colours off (`NO_COLOR`), nor on a dumb
-  terminal."
+(defn palette-query
+  "OSC 4 with `?` for each of the palette's colours `indices`: the
+  terminal answers with each (`ESC ] 4 ; 4 ; rgb:RRRR/GGGG/BBBB`), tmux
+  3.6+ asking the terminal it runs in (older ones answer only from
+  `pane-colours`). Terminals that don't know it stay quiet."
+  [indices]
+  (apply str (map #(str "\u001b]4;" % ";?\u001b\\") indices)))
+
+(defn ask-colors?
+  "Whether to ask the terminal for its colours: not when the user said
+  what its background is, nor with colours off (`NO_COLOR`), nor on a
+  dumb terminal."
   [profile env]
   (and (not= :override (:source profile))
        (str/blank? (get env "NO_COLOR"))
        (not (contains? #{nil "" "dumb"} (get env "TERM")))))
 
-(defn ask-background!
-  "Send `background-query`. The answer arrives later among the keys: see
-  `eca-cli.program`'s OSC events and `with-background`."
+(defn ask-colors!
+  "Ask the terminal for its background colour (`background-query`) and
+  the palette's colours tints come from (`eca-cli.theme/palette-indices`).
+  The answers arrive later among the keys: see `eca-cli.program`'s OSC
+  events and `colors-answered!`."
   [^Terminal terminal]
   (doto (.writer terminal)
-    (.write ^String background-query)
+    (.write (str background-query (palette-query theme/palette-indices)))
     (.flush)))
 
 (defn- scale
@@ -128,15 +150,27 @@
   (let [top (dec (bit-shift-left 1 (* 4 (count hex))))]
     (int (Math/round (/ (* 255.0 (Long/parseLong hex 16)) top)))))
 
+(defn- color-spec
+  "`[r g b]` of a colour as terminals answer queries: `rgb:R/G/B` with 1
+  to 4 hex digits each, `rgba:` (alpha ignored) or `#rrggbb`; nil else."
+  [s]
+  (if-let [[_ r g b] (re-matches #"(?i)rgba?:([0-9a-f]{1,4})/([0-9a-f]{1,4})/([0-9a-f]{1,4})(?:/[0-9a-f]{1,4})?" s)]
+    (mapv scale [r g b])
+    (when (str/starts-with? s "#") (theme/hex->rgb s))))
+
 (defn background-reply
   "The background colour `[r g b]` an OSC 11 reply carries (its text between
   `ESC ]` and the terminator, like `11;rgb:1e1e/1e1e/1e1e`), or nil when it
   isn't one."
   [s]
-  (let [s (str s)]
-    (if-let [[_ r g b] (re-matches #"(?i)11;rgba?:([0-9a-f]{1,4})/([0-9a-f]{1,4})/([0-9a-f]{1,4})(?:/[0-9a-f]{1,4})?" s)]
-      (mapv scale [r g b])
-      (some-> (re-matches #"(?i)11;(#[0-9a-f]{6})" s) second theme/hex->rgb))))
+  (some-> (re-matches #"11;(.*)" (str s)) second color-spec))
+
+(defn palette-reply
+  "`[index [r g b]]`, the palette's colour an OSC 4 reply carries (like
+  `4;4;rgb:bdbd/9393/f9f9`), or nil when it isn't one."
+  [s]
+  (when-let [[_ index spec] (re-matches #"4;(\d{1,3});(.*)" (str s))]
+    (some->> (color-spec spec) (vector (parse-long index)))))
 
 (defn with-background
   "`profile` once the terminal told its background colour `rgb`: the
@@ -146,27 +180,36 @@
     profile
     (assoc profile :background rgb :polarity (theme/polarity-of rgb) :source :terminal)))
 
+(defn with-palette
+  "`profile` once the terminal told the colour `rgb` of its palette's
+  `index`."
+  [profile index rgb]
+  (assoc-in profile [:palette index] rgb))
+
 (defn setup-colors!
   "`eca-cli.program/run`'s `:setup`: the theme draws for what `terminal`
   shows from the first frame on, and the terminal is asked for its
-  background colour. Its answer arrives as an `:osc` message, later: not
-  waiting for it keeps keys typed early, and an answer slower than any
-  timeout would be (over SSH) still counts. See `background-answered!`."
+  colours. The answers arrive as `:osc` messages, later: not waiting for
+  them keeps keys typed early, and an answer slower than any timeout would
+  be (over SSH) still counts. See `colors-answered!`."
   [terminal]
   (let [env     (System/getenv)
         profile (color-profile terminal env)]
     (theme/set-profile! profile)
-    (when (ask-background? profile env)
-      (ask-background! terminal))))
+    (when (ask-colors? profile env)
+      (ask-colors! terminal))))
 
-(defn background-answered!
-  "Take an OSC reply's `text` into the theme's profile when it's the
-  terminal's background colour. True when the profile changed, and what's
-  drawn needs drawing again."
+(defn colors-answered!
+  "Take an OSC reply's `text` into the theme's profile when it tells the
+  terminal's background colour or one of its palette's. True when the
+  profile changed, and what's drawn needs drawing again."
   [text]
-  (when-let [rgb (background-reply text)]
-    (let [before theme/*profile*
-          after  (with-background before rgb)]
-      (when (not= before after)
-        (theme/set-profile! after)
-        true))))
+  (let [before theme/*profile*
+        after  (if-let [rgb (background-reply text)]
+                 (with-background before rgb)
+                 (if-let [[index rgb] (palette-reply text)]
+                   (with-palette before index rgb)
+                   before))]
+    (when (not= before after)
+      (theme/set-profile! after)
+      true)))
