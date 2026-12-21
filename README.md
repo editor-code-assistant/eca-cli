@@ -175,6 +175,16 @@ The transcript opens on the newest block, focused, and reads like a pager. With 
 
 While a tool call waits for approval or a question for its answer, letters keep answering them (`y` approves); arrows, `Enter` and `Esc` still move around a focused block. Copying uses the terminal (OSC 52, which also works over SSH, and in tmux with `set-clipboard on`) and, when there is one, `pbcopy`, `wl-copy`, `xclip` or `xsel`.
 
+### Sandboxing
+
+To run the ECA server, and every tool it runs, inside a sandbox (Docker, Podman, bubblewrap…), point `--eca` to a wrapper script that starts it there, see the [sandboxing docs](https://eca.dev/config/sandboxing/). When the sandbox hides the host's processes (containers), add `--no-process-id`: the server watches eca-cli's process to exit with it, and would otherwise stop right after starting, unable to see it.
+
+```bash
+eca-cli --eca ~/.local/bin/eca-sandboxed --no-process-id
+```
+
+The server starts in the directory eca-cli runs from, which those wrappers mount (`$PWD`): run it from your project rather than pointing `--workspace` elsewhere.
+
 ## Troubleshooting
 
 Check [troubleshooting](https://eca.dev/troubleshooting) docs section.

@@ -90,9 +90,10 @@
                                    (str "eca-cli does not support " method))))
 
 (defn- initialize!
-  "Initialize; the response arrives on the queue as ::initialized."
-  [srv workspace]
-  (protocol/initialize! srv workspace {:ask-question? false}
+  "Initialize for the CLI's `opts` (:workspace, --no-process-id); the
+  response arrives on the queue as ::initialized."
+  [srv {:keys [workspace no-process-id]}]
+  (protocol/initialize! srv workspace {:ask-question? false :process-id? (not no-process-id)}
                         #(put! srv {:type ::initialized :response %})))
 
 ;; --- Print mode ---
@@ -390,7 +391,7 @@
                                 (server/shutdown! srv))))]
       (.addShutdownHook (Runtime/getRuntime) hook)
       (try
-        (initialize! srv (:workspace opts))
+        (initialize! srv opts)
         (let [st (await-initialized st)]
           (if (or (:done? st) (:dead? (await-ready srv)))
             (or (:exit st) 1)
@@ -422,7 +423,7 @@
   [opts f]
   (if-let [srv (start-server opts)]
     (try
-      (initialize! srv (:workspace opts))
+      (initialize! srv opts)
       (let [st (await-initialized {:srv srv :opts opts})]
         (if (:done? st)
           (or (:exit st) 1)

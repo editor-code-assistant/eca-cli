@@ -13,7 +13,11 @@
   (testing "options are passed through"
     (is (= {:workspace "/tmp/p" :model "m" :agent "a" :trust true :eca "/bin/eca" :nrepl 7888}
            (:opts (core/parse-args ["--workspace" "/tmp/p" "--model" "m" "--agent" "a"
-                                    "--trust" "--eca" "/bin/eca" "--nrepl" "7888"]))))))
+                                    "--trust" "--eca" "/bin/eca" "--nrepl" "7888"])))))
+
+  (testing "--no-process-id is a flag, for an --eca server in a sandbox"
+    (is (= {:workspace "/tmp/p" :eca "/bin/eca-sandboxed" :no-process-id true}
+           (:opts (core/parse-args ["--eca" "/bin/eca-sandboxed" "--no-process-id" "--workspace" "/tmp/p"]))))))
 
 (deftest parse-args-fullscreen-test
   (testing "inline is the default; --fullscreen is a boolean flag"
@@ -41,7 +45,7 @@
         (doseq [opt ["--workspace" "--model" "--agent" "--trust" "--fullscreen" "--eca" "--nrepl" "--version" "--help"
                      "--print" "--output-format" "--continue" "--file" "--variant" "--title"
                      "--output-last-message" "--ephemeral" "--list-models" "--list-chats" "--json"
-                     "--config-file" "--log-level" "--verbose"]]
+                     "--config-file" "--log-level" "--verbose" "--no-process-id"]]
           (is (str/includes? message opt) opt))))))
 
 (deftest parse-args-error-test

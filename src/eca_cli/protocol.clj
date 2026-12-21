@@ -46,19 +46,21 @@
 
 (defn initialize-params
   "Builds the initialize request params. `processId` lets the server exit on
-  its own if eca-cli dies without a clean shutdown (e.g. SIGKILL). Without
+  its own if eca-cli dies without a clean shutdown (e.g. SIGKILL); there's
+  none when `process-id?` is false (`--no-process-id`): a server in a sandbox
+  that can't see eca-cli's process would exit right away. Without
   `ask-question?` (a headless run: nobody to answer), the server doesn't ask
   questions (the ask_user tool is off)."
   ([workspace-path] (initialize-params workspace-path {:ask-question? true}))
-  ([workspace-path {:keys [ask-question?]}]
+  ([workspace-path {:keys [ask-question? process-id?] :or {process-id? true}}]
    (let [name (.getName (java.io.File. workspace-path))]
-     {:processId (.pid (java.lang.ProcessHandle/current))
-      :clientInfo {:name "eca-cli" :version version/version}
-      :capabilities {:codeAssistant {:chat             true
-                                     ;; chat/askQuestion: the ask_user tool, /login choices
-                                     :chatCapabilities {:askQuestion (boolean ask-question?)}}}
-      :workspaceFolders [{:uri (str "file://" workspace-path)
-                          :name name}]})))
+     (cond-> {:clientInfo {:name "eca-cli" :version version/version}
+              :capabilities {:codeAssistant {:chat             true
+                                             ;; chat/askQuestion: the ask_user tool, /login choices
+                                             :chatCapabilities {:askQuestion (boolean ask-question?)}}}
+              :workspaceFolders [{:uri (str "file://" workspace-path)
+                                  :name name}]}
+       process-id? (assoc :processId (.pid (java.lang.ProcessHandle/current)))))))
 
 (defn chat-prompt-params
   "Builds chat/prompt request params."

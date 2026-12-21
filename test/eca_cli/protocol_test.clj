@@ -11,7 +11,15 @@
     (is (= version/version (get-in p [:clientInfo :version])))
     (is (= 1 (count (:workspaceFolders p))))
     (is (= "file:///home/user/myproject" (get-in p [:workspaceFolders 0 :uri])))
-    (is (= "myproject" (get-in p [:workspaceFolders 0 :name])))))
+    (is (= "myproject" (get-in p [:workspaceFolders 0 :name]))))
+  (testing "headless runs send it too"
+    (is (= (.pid (java.lang.ProcessHandle/current))
+           (:processId (protocol/initialize-params "/tmp/ws" {:ask-question? false})))))
+  (testing "none without process-id? (--no-process-id): a sandboxed server can't see it"
+    (let [p (protocol/initialize-params "/tmp/ws" {:ask-question? true :process-id? false})]
+      (is (not (contains? p :processId)))
+      (is (= "eca-cli" (get-in p [:clientInfo :name])))
+      (is (true? (get-in p [:capabilities :codeAssistant :chatCapabilities :askQuestion]))))))
 
 (deftest chat-prompt-params-test
   (testing "bare message"

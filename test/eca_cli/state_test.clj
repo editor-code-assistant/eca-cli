@@ -476,7 +476,20 @@
           (is (= 2 (count (:cmds cmd))) "init + drain"))
         (testing "a binary of unknown version is asked for it"
           (let [[_ cmd] ((state/make-init {:workspace "/tmp" :eca "/x/eca"}))]
-            (is (= 3 (count (:cmds cmd))) "init + drain + eca --version")))))))
+            (is (= 3 (count (:cmds cmd))) "init + drain + eca --version"))))))
+
+  (testing "initialize gets eca-cli's process ID unless --no-process-id"
+    (let [queue (java.util.concurrent.LinkedBlockingQueue.)
+          sent  (atom [])]
+      (with-redefs [server/spawn!        (fn [_] {:queue queue :writer nil})
+                    server/start-reader! (fn [_] nil)
+                    protocol/initialize! (fn [_ workspace opts _] (swap! sent conj [workspace opts]))]
+        (doseq [flags [{} {:no-process-id true}]]
+          (let [[_ cmd] ((state/make-init (merge {:workspace "/tmp" :eca "/x/eca" :eca-version "0.130.1"} flags)))]
+            ((:fn (first (:cmds cmd))))))
+        (is (= [["/tmp" {:ask-question? true :process-id? true}]
+                ["/tmp" {:ask-question? true :process-id? false}]]
+               @sent))))))
 
 ;; --- Login state machine ---
 

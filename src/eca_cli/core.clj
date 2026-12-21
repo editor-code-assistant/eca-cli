@@ -38,6 +38,8 @@
                    :coerce :boolean}
    :eca           {:desc "ECA server binary, a path or a command (default: `eca` on PATH, else auto-installed)"
                    :ref  "<path>"}
+   :no-process-id {:desc "Don't send eca-cli's process ID, which the ECA server watches to exit with it: for a server in a sandbox that can't see it (Docker, Podman)"
+                   :coerce :boolean}
    :config-file   {:desc "ECA config file to use instead of the global and project ones" :ref "<file>"}
    :log-level     {:desc "ECA server log level: error, warn, info or debug" :ref "<level>"}
    :verbose       {:desc "Log the ECA protocol messages too (in the server log)" :coerce :boolean}
@@ -47,7 +49,7 @@
 
 (def ^:private cli-order
   [:print :output-format :continue :file :workspace :model :agent :variant :trust :title
-   :output-last-message :ephemeral :list-models :list-chats :json :fullscreen :eca
+   :output-last-message :ephemeral :list-models :list-chats :json :fullscreen :eca :no-process-id
    :config-file :log-level :verbose :nrepl :version :help])
 
 (def output-formats #{"text" "json" "stream-json"})

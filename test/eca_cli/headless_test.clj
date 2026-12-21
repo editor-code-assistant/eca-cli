@@ -174,6 +174,17 @@
   (let [{:keys [log]} (run {:prompt "hello" :server-args ["--log-level" "debug" "--verbose"]})]
     (is (= ["server" "--log-level" "debug" "--verbose"] (:args (first (received log)))))))
 
+(deftest process-id-test
+  (testing "the server gets eca-cli's process ID, to exit with it"
+    (let [{:keys [log]} (run {:prompt "hello"})]
+      (is (= (.pid (java.lang.ProcessHandle/current))
+             (get-in (first (sent log "initialize")) [:params :processId])))))
+  (testing "--no-process-id: none, for a sandboxed server that can't see it"
+    (let [{:keys [exit out log]} (run {:prompt "hello" :no-process-id true})]
+      (is (= 0 exit))
+      (is (= "Hi there!\n" out))
+      (is (not (contains? (:params (first (sent log "initialize"))) :processId))))))
+
 ;; --- Lists ---
 
 (deftest list-models-test

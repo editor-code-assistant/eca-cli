@@ -35,13 +35,13 @@
        :msgs (server/read-batch! queue 50)})))
 
 (defn- init-cmd
-  "Send `initialize`; the response comes back through the queue as an
-  :eca-initialize-response, handled in `handle-eca-tick` like any other
-  server message."
-  [srv workspace]
+  "Send `initialize` for the CLI's `opts` (:workspace, --no-process-id); the
+  response comes back through the queue as an :eca-initialize-response,
+  handled in `handle-eca-tick` like any other server message."
+  [srv {:keys [workspace no-process-id]}]
   (program/cmd
     (fn []
-      (protocol/initialize! srv workspace
+      (protocol/initialize! srv workspace {:ask-question? true :process-id? (not no-process-id)}
                             (fn [response]
                               (.put ^java.util.concurrent.BlockingQueue (:queue srv)
                                     {:type :eca-initialize-response :response response})))
@@ -330,7 +330,7 @@
              transcript/advance)
          nil]
         [(-> (initial-state srv opts) welcome/fresh (add-notices (:startup-notices opts)))
-         (program/batch (init-cmd srv (:workspace opts))
+         (program/batch (init-cmd srv opts)
                         (drain-queue-cmd (:queue srv))
                         ;; Not a managed install: the binary tells its version.
                         (when-not (:eca-version opts)
