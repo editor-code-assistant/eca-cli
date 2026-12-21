@@ -22,7 +22,8 @@
   (:require [charm.ansi.width :as aw]
             [charm.render.screen :as scr]
             [charm.terminal :as term]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [eca-cli.graphics :as graphics])
   (:import [java.util ArrayList Collection]
            [org.jline.terminal Terminal]
            [org.jline.utils AttributedString Display]))
@@ -177,8 +178,25 @@
     (term/cursor-home terminal)
     (swap! r assoc :full (display terminal width height true))))
 
-(defn- step! [r [op lines]]
+(defn- send-images!
+  "Send the terminal the `images` (`eca-cli.graphics/placement`s) the
+  screen being drawn on doesn't have yet, before lines showing them: kitty
+  keeps the main screen's and the alternate screen's apart, except under
+  tmux, which runs in one. Each once, sent or not: an image whose file
+  can't be read isn't tried again every frame."
+  [r images]
+  (let [{:keys [terminal alt?]} @r
+        screen (if (and alt? (not (:tmux? graphics/*support*))) :alt :main)]
+    (doseq [{:keys [id] :as image} images
+            :when (not (contains? (get-in @r [:images-sent screen]) id))]
+      (when-let [s (graphics/transmission image)]
+        (write! terminal s))
+      (swap! r update-in [:images-sent screen] (fnil conj #{}) id))))
+
+(defn- step! [r images [op lines]]
   (let [{:keys [terminal width height]} @r]
+    (when (#{:print :live :fullscreen} op)
+      (send-images! r images))
     (case op
       :enter-fullscreen (do (swap! r assoc :alt? true)
                             (term/enter-alt-screen terminal)
@@ -233,7 +251,7 @@
     (when (seq steps)
       (try
         (write! terminal sync-start)
-        (run! #(step! r %) steps)
+        (run! #(step! r (:images frame) %) steps)
         ;; Commit bookkeeping only once the output succeeded. Terminal mode
         ;; changes are tracked separately so cleanup survives a partial frame.
         (swap! r assoc :shown shown')

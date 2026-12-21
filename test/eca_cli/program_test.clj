@@ -43,6 +43,17 @@
   (testing "a reply cut short is dropped, not typed"
     (is (= [] (msgs "\u001b]11;rgb:1e1e/1e")))))
 
+(deftest graphics-replies-test
+  (testing "a reply of kitty's graphics protocol is dropped, not typed"
+    (is (= [] (msgs "\u001b_Gi=31;OK\u001b\\")))
+    (let [ms (msgs "a\u001b_Gi=7;ENOENT:file not found\u001b\\b")]
+      (is (= ["a" "b"] (mapv :key ms)))))
+  (testing "Alt+_ is still a key, and the one after it too"
+    (let [[alt x :as evs] (events "\u001b_x")]
+      (is (= 2 (count evs)))
+      (is (= {:type :runes :runes "_" :alt true} (select-keys alt [:type :runes :alt])))
+      (is (= "x" (:runes x))))))
+
 (deftest escape-keys-test
   (testing "Alt+] is still a key, and the one after it too"
     (let [[alt x :as evs] (events "\u001b]x")]

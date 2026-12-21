@@ -3,6 +3,7 @@
             [charm.ansi.width :as aw]
             [charm.components.list :as cl]
             [charm.components.text-input :as ti]
+            [eca-cli.graphics :as graphics]
             [eca-cli.mcp :as mcp]
             [eca-cli.paths :as paths]
             [eca-cli.theme :as theme]
@@ -747,13 +748,16 @@
   inline live region (`:content`), and unless started with --fullscreen,
   the chat as the terminal's history should hold it: `:committed` items of
   `:total` (the reply streaming in counts, for the last frame), their
-  `:lines`, and the `:epoch` they belong to."
+  `:lines`, and the `:epoch` they belong to. `:images`: the images the
+  chat shows inline (`eca-cli.graphics/placement`), which the renderer
+  sends to the terminal before drawing lines that show them."
   [state]
   (let [items (with-streaming state)
         width (:width state)]
     {:fullscreen? (fullscreen? state)
      :content     (view state)
      :clipboard   (:clipboard state)
+     :images      (into [] (keep #(when (= :image (:type %)) (graphics/placement % width))) (:items state))
      :history     (when-not (get-in state [:opts :fullscreen])
                     {:epoch     (or (:epoch state) 0)
                      :removals  (or (:history-removals state) [])

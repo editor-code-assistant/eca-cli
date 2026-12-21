@@ -1,6 +1,7 @@
 (ns eca-cli.view.blocks-test
   (:require [clojure.string]
             [clojure.test :refer [deftest is testing]]
+            [eca-cli.graphics :as graphics]
             [eca-cli.theme :as theme]
             [eca-cli.view.blocks :as blocks]))
 
@@ -522,3 +523,26 @@
   (let [cwd (System/getProperty "user.dir")]
     (is (= "src/a.clj" (blocks/display-path (str cwd "/src/a.clj"))))
     (is (= "/elsewhere/a.clj" (blocks/display-path "/elsewhere/a.clj")))))
+
+(deftest image-lines-test
+  (let [f    (doto (java.io.File/createTempFile "eca-cli-blocks-test" ".png") (.deleteOnExit))
+        _    (with-open [out (java.io.FileOutputStream. f)]
+               (.write out (byte-array (concat (map unchecked-byte [0x89 0x50 0x4E 0x47 0x0D 0x0A 0x1A 0x0A 0 0 0 13])
+                                               (map byte "IHDR") [0 0 0 40] [0 0 0 40] [8 6 0 0 0]))))
+        item {:type :image :media-type "image/png" :bytes 2048 :path (str f)}]
+    (testing "where the terminal shows images: the image between its header and its path"
+      (binding [graphics/*support* {:protocol :kitty :tmux? false}]
+        (let [lines (blocks/render-item-lines item 80)
+              p     (graphics/placement item 80)]
+          (is (= [4 2] ((juxt :cols :rows) p)))
+          (is (= (concat [(first lines)] (graphics/rows p) [(last lines)]) lines))
+          (is (= "▣ image  png · 2 KB" (theme/strip-ansi (first lines))))
+          (is (= (str "  " f) (theme/strip-ansi (last lines)))))))
+    (testing "elsewhere, its header and path only"
+      (is (= 2 (count (blocks/render-item-lines item 80)))))
+    (testing "inside tmux keeping the protocol out, what would let it through"
+      (binding [graphics/*support* {:hint "set -g allow-passthrough on in tmux to see images here"}]
+        (is (= ["▣ image  png · 2 KB" (str "  " f) "  set -g allow-passthrough on in tmux to see images here"]
+               (plain (blocks/render-item-lines item 80))))
+        (is (= 2 (count (blocks/render-item-lines (assoc item :media-type "image/jpeg") 80)))
+            "not for images it couldn't show anyway")))))

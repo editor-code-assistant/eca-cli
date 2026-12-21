@@ -6,6 +6,7 @@
   goes through the markdown renderer; colours come from `eca-cli.theme` roles."
   (:require [charm.ansi.width :as aw]
             [clojure.string :as str]
+            [eca-cli.graphics :as graphics]
             [eca-cli.markdown :as markdown]
             [eca-cli.paths :as paths]
             [eca-cli.theme :as theme]
@@ -530,15 +531,22 @@
            :else                  [(str "  " (paint :muted "waiting for your answer…"))]))))
 
 (defn- image-lines
-  "An image the agent produced: its kind, size and where it was saved."
+  "An image the agent produced: its kind, size and where it was saved, the
+  image itself between them where the terminal shows images
+  (`eca-cli.graphics`), or what would let it, inside tmux."
   [item width]
   (let [kind (some-> (:media-type item) (str/replace #"^image/" ""))
         size (when-let [b (:bytes item)]
                (if (< b 1024) (str b " B") (str (Math/round (/ b 1024.0)) " KB")))
         head (str (paint :accent "▣") " " (paint :bold "image")
-                  (some->> (not-empty (str/join " · " (remove nil? [kind size]))) (str "  ") (paint :muted)))]
+                  (some->> (not-empty (str/join " · " (remove nil? [kind size]))) (str "  ") (paint :muted)))
+        note (fn [role text] (map #(str "  " (paint role %)) (wrap/wrap-text text (max 1 (- width 2)))))]
     (if-let [path (:path item)]
-      (into [head] (map #(str "  " (paint :md-url %)) (wrap/wrap-text path (max 1 (- width 2)))))
+      (vec (concat [head]
+                   (some-> (graphics/placement item width) graphics/rows)
+                   (note :md-url path)
+                   (when-let [hint (and (= "image/png" (:media-type item)) (:hint graphics/*support*))]
+                     (note :muted hint))))
       [head (str "  " (paint :error (str "couldn't save it: " (:error item))))])))
 
 (defn- flag-lines

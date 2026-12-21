@@ -9,6 +9,7 @@
             [charm.message :as msg]
             [charm.program :as program]
             [eca-cli.clipboard :as clipboard]
+            [eca-cli.graphics :as graphics]
             [eca-cli.protocol :as protocol]
             [eca-cli.chats :as chats]
             [eca-cli.paths :as paths]
@@ -671,8 +672,9 @@
 
 (defn save-image
   "An `image` content's bytes (base64) written to a temp file named after
-  them (so a replay doesn't write it again), as an :image item: terminals
-  can't show it inline, the user can open the file."
+  them (so a replay doesn't write it again), as an :image item, the size
+  in pixels of a PNG's: terminals that can show it inline do
+  (`eca-cli.graphics`), the user can open the file."
   [{:keys [mediaType base64]}]
   (try
     (let [bytes (.decode (java.util.Base64/getMimeDecoder) (str base64))
@@ -684,7 +686,9 @@
       (when-not (.exists file)
         (.mkdirs dir)
         (with-open [out (java.io.FileOutputStream. file)] (.write out bytes)))
-      {:type :image :media-type mediaType :bytes (alength bytes) :path (str file)})
+      (let [px (when (= "image/png" mediaType) (graphics/png-size bytes))]
+        (cond-> {:type :image :media-type mediaType :bytes (alength bytes) :path (str file)}
+          px (assoc :px px))))
     (catch Exception e
       {:type :image :media-type mediaType :error (or (ex-message e) (str e))})))
 

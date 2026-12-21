@@ -4,6 +4,7 @@
   (:require [charm.terminal :as term]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [eca-cli.graphics :as graphics]
             [eca-cli.render :as render])
   (:import [java.io ByteArrayInputStream ByteArrayOutputStream]
            [java.util.regex Pattern]
@@ -248,6 +249,48 @@
   (.setSize terminal (Size. width height))
   (render/resize! renderer width height now))
 
+(deftest images-sent-once-per-screen-test
+  (let [f   (doto (java.io.File/createTempFile "eca-cli-render-test" ".png") (.deleteOnExit))
+        _   (spit f "not really a PNG, sent as it is")
+        img {:id 77 :path (str f) :cols 2 :rows 1}
+        sent #(occurrences (output-text %) "a=T,U=1")]
+    (testing "sent before the lines showing it, once per screen, as kitty keeps each screen's apart"
+      (binding [graphics/*support* {:protocol :kitty :tmux? false}]
+        (with-terminal 80 24
+          (fn [terminal out]
+            (let [renderer (render/create terminal)
+                  frame    (assoc (inline-frame 1 0) :images [img] :content "the image\nprompt")]
+              (render/frame! renderer frame 0)
+              (is (= 1 (sent out)))
+              (is (< (str/index-of (output-text out) "a=T,U=1") (str/index-of (output-text out) "the image")))
+              (render/frame! renderer (assoc frame :content "changed\nprompt") 1)
+              (is (= 1 (sent out)) "not again")
+              (render/frame! renderer (assoc frame :fullscreen? true) 2)
+              (is (= 2 (sent out)) "the alternate screen gets its own")
+              (render/frame! renderer (assoc frame :fullscreen? true :content "scrolled") 3)
+              (render/frame! renderer frame 4)
+              (is (= 2 (sent out)) "and both keep theirs"))))))
+    (testing "under tmux, which runs in one screen of the terminal, once, through its passthrough"
+      (binding [graphics/*support* {:protocol :kitty :tmux? true}]
+        (with-terminal 80 24
+          (fn [terminal out]
+            (let [renderer (render/create terminal)
+                  frame    (assoc (inline-frame 1 0) :images [img])]
+              (render/frame! renderer frame 0)
+              (render/frame! renderer (assoc frame :fullscreen? true) 1)
+              (is (= 1 (sent out)))
+              (is (str/includes? (output-text out) "\u001bPtmux;\u001b\u001b_Ga=T,U=1")))))))
+    (testing "a file that can't be read isn't tried every frame"
+      (binding [graphics/*support* {:protocol :kitty :tmux? false}]
+        (with-terminal 80 24
+          (fn [terminal out]
+            (let [renderer (render/create terminal)
+                  frame    (assoc (inline-frame 1 0) :images [(assoc img :id 78 :path "/nonexistent/x.png")])]
+              (render/frame! renderer frame 0)
+              (render/frame! renderer (assoc frame :content "changed") 1)
+              (is (zero? (sent out)))
+              (is (= #{78} (get-in @renderer [:images-sent :main]))))))))))
+
 (deftest band-output-test
   (testing "live, JLine draws the band as coloured spaces and resets before the next row"
     (with-terminal 20 6
@@ -414,7 +457,7 @@
         (swap! renderer assoc :reanchor? true)
         (.reset ^ByteArrayOutputStream out)
         (let [before (:shown @renderer)]
-          (with-redefs-fn {#'render/step! (fn [_ _] (throw (ex-info "draw failed" {})))}
+          (with-redefs-fn {#'render/step! (fn [_ _ _] (throw (ex-info "draw failed" {})))}
             #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"draw failed"
                                   (render/frame! renderer (inline-frame 1 3) 1))))
           (is (= before (:shown @renderer))))

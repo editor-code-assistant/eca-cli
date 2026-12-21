@@ -102,7 +102,14 @@
         (is (= "▣ image  png · 120 B" (first lines)))
         (is (str/includes? (second lines) (:path item)))))
     (testing "bad data: says so instead of failing"
-      (is (:error (chat/save-image {:mediaType "image/png" :base64 "%%%"}))))))
+      (is (:error (chat/save-image {:mediaType "image/png" :base64 "%%%"}))))
+    (testing "a PNG's size in pixels, for terminals that show it"
+      (let [header (byte-array (concat (map unchecked-byte [0x89 0x50 0x4E 0x47 0x0D 0x0A 0x1A 0x0A 0 0 0 13])
+                                       (map byte "IHDR") [0 0 2 0 0 0 1 0] [8 6 0 0 0] (range 40)))
+            item   (chat/save-image {:mediaType "image/png"
+                                     :base64 (.encodeToString (java.util.Base64/getEncoder) header)})]
+        (is (= [512 256] (:px item))))
+      (is (not (contains? item :px)) "not when it isn't one"))))
 
 (deftest approval-clock-test
   (is (= "▲ Waiting for your approval · 1m 5s"

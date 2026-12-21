@@ -30,6 +30,7 @@
                                 (require '[eca-cli.core-test])
                                 (require '[eca-cli.dist-test])
                                 (require '[eca-cli.extras-test])
+                                (require '[eca-cli.graphics-test])
                                 (require '[eca-cli.headless-test])
                                 (require '[eca-cli.history-test])
                                 (require '[eca-cli.jobs-test])
@@ -72,6 +73,7 @@
                                                               'eca-cli.core-test
                                                               'eca-cli.dist-test
                                                               'eca-cli.extras-test
+                                                              'eca-cli.graphics-test
                                                               'eca-cli.headless-test
                                                               'eca-cli.history-test
                                                               'eca-cli.jobs-test

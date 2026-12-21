@@ -3,6 +3,7 @@
             [clojure.test :refer [deftest is testing]]
             [charm.components.list :as cl]
             [charm.components.text-input :as ti]
+            [eca-cli.graphics :as graphics]
             [eca-cli.render :as render]
             [eca-cli.theme :as theme]
             [eca-cli.view :as view]))
@@ -396,7 +397,18 @@
       (is (= 2 (:committed (:history (view/frame (assoc s :committed 9)))))))
     (testing "full screen"
       (is (:fullscreen? (view/frame (assoc s :transcript? true))))
-      (is (:fullscreen? (view/frame (assoc-in s [:opts :fullscreen] true)))))))
+      (is (:fullscreen? (view/frame (assoc-in s [:opts :fullscreen] true)))))
+    (testing "the images the chat shows inline, for the renderer to send first"
+      (is (= [] (:images (view/frame s))))
+      (let [f     (doto (java.io.File/createTempFile "eca-cli-view-test" ".png") (.deleteOnExit))
+            _     (with-open [out (java.io.FileOutputStream. f)]
+                    (.write out (byte-array (concat (map unchecked-byte [0x89 0x50 0x4E 0x47 0x0D 0x0A 0x1A 0x0A 0 0 0 13])
+                                                    (map byte "IHDR") [0 0 0 40] [0 0 0 40] [8 6 0 0 0]))))
+            image {:type :image :media-type "image/png" :path (str f)}
+            s     (update s :items conj image)]
+        (is (= [] (:images (view/frame s))) "none where the terminal can't show them")
+        (binding [graphics/*support* {:protocol :kitty :tmux? false}]
+          (is (= [(graphics/placement image 80)] (:images (view/frame s)))))))))
 
 (deftest pad-to-height-test
   (testing "shorter than height — the chat starts at the top, blank lines below"

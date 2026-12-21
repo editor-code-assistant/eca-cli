@@ -4,6 +4,7 @@
             [babashka.nrepl.server :as nrepl-server]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [eca-cli.graphics :as graphics]
             [eca-cli.headless :as headless]
             [eca-cli.paths :as paths]
             [eca-cli.program :as program]
@@ -248,6 +249,15 @@
     (alter-var-root #'*out* (constantly pw))
     (alter-var-root #'*err* (constantly pw))))
 
+(defn- setup-terminal!
+  "`program/run`'s `:setup`: what the terminal shows, its colours, then
+  images (`graphics/setup!`), whatever the colours do."
+  [t]
+  (try
+    (terminal/setup-colors! t)
+    (finally
+      (graphics/setup!))))
+
 (defn- start-tui!
   "Hand the terminal to the TUI until the user quits."
   [opts]
@@ -266,7 +276,7 @@
                                ;; turn bracketed paste and mouse tracking off.
                                (print "\033[?25h\017\033[?2004l\033[?1006l\033[?1000l")
                                (flush))))
-  (program/run {:setup  terminal/setup-colors!
+  (program/run {:setup  setup-terminal!
                 :init   (state/make-init opts)
                 :update state/update-state
                 :frame  view/frame}))

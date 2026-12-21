@@ -72,11 +72,13 @@
 
 (defn- escape-events
   "The events an ESC starts, the ESC read: charm's escape sequences (keys,
-  Alt+key, mouse) or an OSC sequence, which only a terminal sends, such as
-  its answer to `eca-cli.terminal/background-query`. That one is an
+  Alt+key, mouse) or a sequence only a terminal sends. An OSC sequence,
+  such as its answer to `eca-cli.terminal/background-query`, is an
   `{:type :osc :text …}` event (`:text` nil when cut short): read as
   keys, it would type `11;rgb:…` into the prompt. ESC ] then a non-digit
-  is Alt+] and the key after it."
+  is Alt+] and the key after it. A reply of kitty's graphics protocol
+  (ESC _ G, which eca-cli asks not to get, see `eca-cli.graphics`) is an
+  `:apc` event, dropped; ESC _ then anything else is Alt+_ and that key."
   [reader km]
   (let [c (read-char reader)]
     (cond
@@ -89,6 +91,12 @@
                          (Character/isDigit (char d)) [{:type :osc :text (read-osc reader d)}]
                          :else                        (into [(input/parse-input 27 "]" km)]
                                                             (char-events reader km d))))
+      (= c (int \_)) (let [d (read-char reader)]
+                       (cond
+                         (neg? d)       [(input/parse-input 27 "_" km)]
+                         (= d (int \G)) [{:type :apc :text (read-osc reader d)}]
+                         :else          (into [(input/parse-input 27 "_" km)]
+                                              (char-events reader km d))))
       :else          [(input/parse-input 27 (str (char c)) km)])))
 
 (defn- char-events
@@ -112,10 +120,11 @@
 
 (defn- event->msg
   "A charm input event as a message, as `charm.program`'s input loop does;
-  nil for an OSC sequence cut short."
+  nil for an OSC sequence cut short and for graphics replies."
   [event]
   (case (:type event)
     :osc   (when (:text event) {:type :osc :text (:text event)})
+    :apc   nil
     :mouse (let [raw-button (:button event)
                  wheel      (case (int raw-button)
                               4 :wheel-up 5 :wheel-down 6 :wheel-left 7 :wheel-right nil)]
