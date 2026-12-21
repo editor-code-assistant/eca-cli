@@ -20,7 +20,7 @@ bb nrepl                      # start nREPL for development
 bb upgrade-eca [--force]      # check for / install the latest ECA server now (automatic on `bb run`)
 bb test                       # unit tests
 bb dist [--platforms linux-amd64,macos-aarch64]  # release artifacts into dist/, exactly like CI
-bb release-version            # the version a release of HEAD gets: 0.1.<commit count>
+bb release-version            # the version a release of HEAD gets: 0.2.<commit count>
 bb demo [out.gif]             # re-record the README's demo.gif (needs tmux, google-chrome/chromium, ffmpeg)
 bb theme                      # preview the colours on a sample chat, as eca-cli draws in this terminal
 bb theme --light              # ...as on a light background (--dark, --background '#rrggbb', --colors 8|16|256|truecolor)
@@ -205,11 +205,11 @@ On exit, `render/finish!` bypasses the resize debounce, leaves the alternate scr
 
 ### Distribution and releases
 
-Every push to `main` is a release, no tag needed (`.github/workflows/ci.yml`): unit tests + lint, `bb dist`, a smoke test of each binary on its own OS (Linux x86_64/arm64, macOS Intel/Apple silicon), a GitHub release tagged `0.1.<commit count>` with notes listing the commits since the previous release, then the `install` script run against it on Linux and macOS. PRs run everything but the release; docs-only pushes don't trigger it.
+Every push to `main` is a release, no tag needed (`.github/workflows/ci.yml`): unit tests + lint, `bb dist`, a smoke test of each binary on its own OS (Linux x86_64/arm64, macOS Intel/Apple silicon), a GitHub release tagged `<version line>.<commit count>` (`0.2.117`) with notes listing the commits since the previous release, then the `install` script run against it on Linux and macOS. PRs run everything but the release; docs-only pushes don't trigger it.
 
 - Binaries are self-contained: a babashka binary with the uberjar appended — bb runs the `-main` of a jar glued to itself, so users need neither bb nor a JVM. No GraalVM: one Linux job builds every platform by concatenation. Linux x86_64 embeds bb's fully static (musl) build, so it runs on NixOS/Alpine; bb's arm64 Linux build still needs glibc.
 - The embedded bb is the release CI tests with (`BB_VERSION` in the workflow); `bb dist` embeds the version of the bb running it unless `--bb-version` says otherwise.
-- Version: `eca-cli.dist/version-line` (`0.1`, bump by hand for milestones) + `git rev-list --count HEAD`, so a commit always gets the same version (needs full history: `fetch-depth: 0`). `bb dist` stamps it into the jar as the `ECA_CLI_VERSION` resource.
+- Version: `eca-cli.dist/version-line` (`0.2` since inline images, `0.1` before; bump by hand for milestones, a minor release) + `git rev-list --count HEAD`, so a commit always gets the same version (needs full history: `fetch-depth: 0`). `bb dist` stamps it into the jar as the `ECA_CLI_VERSION` resource.
 - charm.clj's JVM-only deps (JLine, core.async) are excluded in `bb.edn`: bb embeds its own, and they'd bloat the jar ~10x.
 - Assets: `eca-cli-<linux|macos>-<amd64|aarch64>.tar.gz` (holding `eca-cli`, owned by root:root), `eca-cli.jar` (`bb eca-cli.jar` anywhere), each with a `sha256sum -c` compatible `.sha256`. The `install` script relies on these names: it downloads the platform tarball from the latest (or `--version`) release, checks its sha256, runs `--version` on it next to the destination, then renames it over the old binary.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to eca-cli. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every push to `main` is released as `0.1.<commit count>` (see [releases](https://github.com/editor-code-assistant/eca-cli/releases)); entries here are grouped by roadmap phase and refactor phase.
+All notable changes to eca-cli. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every push to `main` is released as `<line>.<commit count>` (see [releases](https://github.com/editor-code-assistant/eca-cli/releases)): the `0.2` line since inline images, `0.1` before. Entries here are grouped by roadmap phase and refactor phase.
 
 ## Unreleased
 

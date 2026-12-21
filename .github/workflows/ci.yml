@@ -2,7 +2,8 @@ name: CI
 
 # Every push to main is a release: tests, self-contained eca-cli binaries for
 # each platform (smoke-tested on their own OS), then a GitHub release tagged
-# 0.1.<commit count>. Pull requests run everything except the release.
+# <version line>.<commit count> (eca-cli.dist/version-line, e.g. 0.2.117).
+# Pull requests run everything except the release.
 
 on:
   push:

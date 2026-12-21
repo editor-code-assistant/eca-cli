@@ -24,8 +24,9 @@
 
 (def version-line
   "Release line. Every push to main ships `<line>.<commit count>`; bump it by
-  hand to start a new line (e.g. \"0.2\" or \"1.0\")."
-  "0.1")
+  hand to start a new line (e.g. \"0.3\" or \"1.0\"). 0.2 started with
+  inline images."
+  "0.2")
 
 (def platform-flavours
   "eca-cli platform -> babashka release flavour. Linux gets bb's static

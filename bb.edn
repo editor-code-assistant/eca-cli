@@ -116,7 +116,7 @@
                                 (let [{:keys [fail error]}
                                       (clojure.test/run-tests 'eca-cli.integration-test)]
                                   (System/exit (if (pos? (+ fail error)) 1 0))))}
-         release-version {:doc "Print the version a release of HEAD gets: 0.1.<commit count>"
+         release-version {:doc "Print the version a release of HEAD gets: <version line>.<commit count>, like 0.2.117"
                           :extra-paths ["build"]
                           :requires ([eca-cli.dist :as dist])
                           :task (println (dist/release-version))}
